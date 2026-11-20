@@ -1,0 +1,86 @@
+import mongoose from 'mongoose';
+import { z } from 'zod';
+import * as db from '../models.js';
+const { Account, BusinessProfile, ServiceRequest, Product, Order, Shipment, Payment, LedgerEntry, AuditLog, Notification, PaymentWebhookEvent, Config } = db;
+export { Config };
+
+export const ROLES = ['customer', 'technician_internal', 'technician_partner', 'seller', 'business', 'admin', 'super_admin'];
+export const serviceSteps = ['requested', 'confirmed', 'diagnosing', 'awaiting_approval', 'approved', 'in_progress', 'quality_check', 'completed', 'delivered'];
+const serviceTransitions = { requested: ['confirmed'], confirmed: ['diagnosing', 'awaiting_approval'], diagnosing: ['awaiting_approval'], approved: ['in_progress'], in_progress: ['quality_check'], quality_check: ['completed'], completed: ['delivered'] };
+export const hasAnyRole = (userRoles = [], allowedRoles = []) => userRoles.some(role => allowedRoles.includes(role));
+export const canTransitionService = (from, to) => Boolean(serviceTransitions[from]?.includes(to));
+export const canStartPaidRepair = request => Boolean(request?.quoteApproved && request?.approvedQuoteId);
+export const safe = user => ({ id: user._id, name: user.name, email: user.email, roles: user.roles, activeRole: user.activeRole, phone: user.phone });
+export const serviceRow = async row => ({ ...row.toObject(), customer: await Account.findById(row.customerId).select('name email'), technician: row.technicianId ? await Account.findById(row.technicianId).select('name') : null });
+export const money = z.number().finite().min(0).max(1000000000);
+export function setFields(document, values) { document.set(values); return document; }
+export async function settleSandboxPayment({ orderId, paymentId, userId, eventId }) {
+  const session = await mongoose.startSession();
+  let result = null;
+  try {
+    await session.withTransaction(async () => {
+      const orderFilter = { _id: orderId, ...(userId ? { userId } : {}) };
+      const order = await Order.findOne(orderFilter).session(session);
+      if (!order) return;
+      const payment = await Payment.findOne({ _id: paymentId || order.paymentId, orderId: order.id }).session(session);
+      if (!payment) return;
+      if (eventId) {
+        const seen = await PaymentWebhookEvent.findOne({ eventId }).session(session);
+        if (seen) { result = { order, payment, duplicate: true }; return; }
+      }
+      if (payment.status === 'paid' && order.paymentStatus === 'paid') {
+        if (eventId) await PaymentWebhookEvent.create([{ eventId, paymentId: payment.id, orderId: order.id, status: 'paid' }], { session });
+        result = { order, payment, duplicate: true }; return;
+      }
+      if (payment.status !== 'pending' || order.paymentStatus !== 'pending') { result = { conflict: 'Transaksi bukan berstatus menunggu pembayaran.' }; return; }
+      if (eventId) await PaymentWebhookEvent.create([{ eventId, paymentId: payment.id, orderId: order.id, status: 'paid' }], { session });
+      for (const item of order.items) {
+        const product = await Product.findOneAndUpdate({ _id: item.productId, active: true, stock: { $gte: item.quantity } }, { $inc: { stock: -item.quantity } }, { new: true, session });
+        if (!product) { result = { conflict: 'Stok berubah sebelum pembayaran.' }; throw Object.assign(new Error('ROLLBACK_STOCK'), { rollback: true }); }
+      }
+      setFields(payment, { status: 'paid', sandboxConfirmed: true, paidAt: new Date() }); await payment.save({ session });
+      setFields(order, { paymentStatus: 'paid', status: 'processing' }); await order.save({ session });
+      const shipment = await Shipment.findById(order.shipmentId).session(session);
+      if (shipment.method === 'automatic') setFields(shipment, { trackingNumber: `MOCK-${Date.now().toString().slice(-10)}`, tracking: [...shipment.tracking, { status: 'picked_up', note: 'Paket diproses oleh logistik simulasi.', at: new Date() }], status: 'picked_up' });
+      else setFields(shipment, { status: 'awaiting_seller' });
+      await shipment.save({ session });
+      for (const sellerId of [...new Set(order.items.map(i => String(i.sellerId)))]) {
+        const gross = order.items.filter(i => String(i.sellerId) === sellerId).reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);
+        await LedgerEntry.create([{ userId: sellerId, orderId: order.id, type: 'sale_pending', gross, commission: Math.round(gross * order.commissionRateSnapshot), net: gross - Math.round(gross * order.commissionRateSnapshot), simulation: true }], { session });
+      }
+      result = { order, payment, shipment };
+    });
+  } catch (error) {
+    if (!error.rollback) throw error;
+  } finally { await session.endSession(); }
+  if (result?.order && !result.duplicate) {
+    result.order = await Order.findById(result.order.id);
+    result.payment = await Payment.findById(result.payment.id);
+    result.shipment = await Shipment.findById(result.order.shipmentId);
+  }
+  return result;
+}
+export async function findBusinessProfile(userId) {
+  return BusinessProfile.findOne({ $or: [{ ownerId: userId }, { members: userId }] });
+}
+export function isValidServiceImage(value) {
+  const match = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+={0,2})$/.exec(value);
+  if (!match) return false;
+  const bytes = Buffer.from(match[2], 'base64');
+  if (!bytes.length || bytes.length > 200 * 1024) return false;
+  if (match[1] === 'jpeg') return bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+  if (match[1] === 'png') return bytes.subarray(0, 8).equals(Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]));
+  return bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP';
+}
+export function ownsService(user, row) { return String(row.customerId) === user.id || String(row.technicianId) === user.id || user.roles.some(r => ['admin', 'super_admin'].includes(r)); }
+let realtime = null;
+export function setRealtime(io) { realtime = io; }
+export function disconnectUserSockets(userId) { realtime?.in(`user:${userId}`).disconnectSockets(true); }
+export function logActivity(row, actorId, event, note) { setFields(row, { activity: [...(row.activity || []), { event, actorId, note, at: new Date() }] }); }
+export async function audit(actorId, action, entity, entityId, details = {}) { await AuditLog.create({ actorId, action, entity, entityId: Array.isArray(entityId) ? entityId : String(entityId), ...details, at: new Date() }); }
+export async function notify(userId, type, text) { if (userId) { const notification = await Notification.create({ userId, type, text, read: false }); realtime?.to(`user:${userId}`).emit('notification', notification); } }
+
+export const shippingAdapter = {
+  async quote({ products, address }) { const weight = products.reduce((s, p) => s + (p.category.toLowerCase().includes('laptop') ? 2 : 0.4), 0); const city = /padang/i.test(address) ? 0 : 9000; return { carrier: 'SiCepat REG (simulasi)', cost: 14000 + Math.ceil(weight) * 3500 + city, eta: '1–3 hari kerja', trackingNumber: null, quoteSource: 'mock-shipping-adapter', alternatives: [{ carrier: 'JNE REG (simulasi)', cost: 18000 + Math.ceil(weight) * 3000 + city, eta: '2–4 hari kerja' }, { carrier: 'AnterAja (simulasi)', cost: 12000 + Math.ceil(weight) * 4000 + city, eta: '2–5 hari kerja' }] }; }
+};
+export async function createSandboxPayment(order, method) { return Payment.create({ orderId: order.id, userId: order.userId, amount: order.total, currency: 'IDR', provider: 'sandbox', method, status: 'pending', simulation: true, idempotencyKey: `sandbox-${order.id}` }); }

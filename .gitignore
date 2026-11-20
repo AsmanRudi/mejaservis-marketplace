@@ -1,0 +1,13 @@
+node_modules/
+client/node_modules/
+server/node_modules/
+client/dist/
+.npm-cache/
+.codex-install/
+.local-mongo/
+server/.env
+.env
+.env.*
+!.env.example
+.vercel/
+*.log

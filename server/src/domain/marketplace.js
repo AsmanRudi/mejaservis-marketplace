@@ -1,0 +1,113 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
+import { z } from 'zod';
+import * as db from '../models.js';
+const { Account, RoleApplication, TechnicianProfile, SellerProfile, BusinessProfile, Device, ServiceCategory, ServiceRequest, DiagnosisReport, ServiceQuote, Warranty, WarrantyClaim, Product, Cart, Order, Shipment, Payment, LedgerEntry, PayoutRequest, Message, Notification, Dispute, AuditLog, PaymentWebhookEvent, PasswordResetToken, ProductReview, ReturnRequest, Config } = db;
+import { ROLES, serviceSteps, safe, serviceRow, money, audit, notify, logActivity, ownsService, isValidServiceImage, findBusinessProfile, shippingAdapter, createSandboxPayment, settleSandboxPayment, setFields } from './shared.js';
+export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
+  app.post('/api/shipping/quote', async (req, res) => { const b = z.object({ productIds: z.array(z.string()).min(1).max(30), address: z.string().min(5).max(240) }).parse(req.body); const products = await Product.find({ _id: { $in: b.productIds }, active: true }); if (products.length !== b.productIds.length) return res.status(400).json({ error: 'Ada produk yang tidak tersedia.' }); res.json(await shippingAdapter.quote({ products, address: b.address })); });
+  app.get('/api/products', async (req, res) => { const filter = { active: true, ...(req.query.category ? { category: req.query.category } : {}), ...(req.query.q ? { $or: [{ name: new RegExp(String(req.query.q).slice(0, 80), 'i') }, { description: new RegExp(String(req.query.q).slice(0, 160), 'i') }] } : {}) }; res.json(await Product.find(filter).sort({ createdAt: -1 })); });
+  app.post('/api/products', requireAuth, allow('seller'), async (req, res) => { const b = z.object({ name: z.string().min(3).max(120), category: z.string().min(2).max(60), price: money, stock: z.number().int().min(0).max(100000), condition: z.enum(['new', 'used']), shippingType: z.enum(['manual', 'automatic']), manualCourier: z.string().max(80).optional(), manualShippingCost: money.optional(), description: z.string().min(10).max(1600), image: z.string().max(20).default('📦'), conditionChecklist: z.array(z.string().min(2).max(100)).max(20).optional(), damageNotes: z.string().max(500).optional() }).parse(req.body); if (b.condition === 'used' && (!b.conditionChecklist?.length || !b.damageNotes?.trim())) return res.status(400).json({ error: 'Produk bekas wajib menyertakan checklist kondisi dan catatan kerusakan.' }); if (b.shippingType === 'manual' && (b.manualShippingCost === undefined || !b.manualCourier?.trim())) return res.status(400).json({ error: 'Pengiriman manual membutuhkan kurir dan ongkir yang ditampilkan.' }); const seller = await SellerProfile.findOne({ userId: req.user.id, verified: true }); if (!seller) return res.status(403).json({ error: 'Toko terverifikasi diperlukan.' }); const product = await Product.create({ ...b, sku: `SKU-${Date.now()}-${Math.floor(Math.random() * 9999)}`, sellerId: req.user.id, active: true }); await audit(req.user.id, 'product.created', 'Product', product.id); res.status(201).json(product); });
+  app.get('/api/seller/products', requireAuth, allow('seller'), async (req, res) => res.json(await Product.find({ sellerId: req.user.id }).sort({ createdAt: -1 })));
+  app.get('/api/seller/profile', requireAuth, allow('seller'), async (req, res) => { const profile = await SellerProfile.findOne({ userId: req.user.id }); if (!profile) return res.status(404).json({ error: 'Profil seller tidak ditemukan.' }); res.json(profile); });
+  app.patch('/api/products/:id', requireAuth, allow('seller'), async (req, res) => { const p = await Product.findOne({ _id: req.params.id, sellerId: req.user.id }); if (!p) return res.status(404).json({ error: 'Produk tidak ditemukan di toko Anda.' }); const b = z.object({ price: money.optional(), stock: z.number().int().min(0).max(100000).optional(), active: z.boolean().optional(), manualCourier: z.string().max(80).optional(), manualShippingCost: money.optional() }).strict().parse(req.body); setFields(p, b); await p.save(); await audit(req.user.id, 'product.updated', 'Product', p.id); res.json(p); });
+  app.delete('/api/products/:id', requireAuth, allow('seller'), async (req, res) => { const p = await Product.findOne({ _id: req.params.id, sellerId: req.user.id }); if (!p) return res.status(404).json({ error: 'Produk tidak ditemukan di toko Anda.' }); setFields(p, { active: false }); await p.save(); await audit(req.user.id, 'product.archived', 'Product', p.id); res.status(204).end(); });
+  app.get('/api/cart', requireAuth, async (req, res) => res.json(await Cart.find({ userId: req.user.id })));
+  app.post('/api/cart', requireAuth, allow('customer', 'business'), async (req, res) => { const b = z.object({ productId: z.string(), quantity: z.number().int().min(1).max(30) }).parse(req.body); const p = await Product.findOne({ _id: b.productId, active: true }); if (!p) return res.status(404).json({ error: 'Produk tidak ditemukan.' }); const current = await Cart.findOne({ userId: req.user.id, productId: p.id }); const quantity = b.quantity + (current?.quantity || 0); if (quantity > p.stock) return res.status(409).json({ error: 'Jumlah melebihi stok tersedia.' }); const cart = await Cart.findOneAndUpdate({ userId: req.user.id, productId: p.id }, { $set: { quantity } }, { upsert: true, new: true }); res.json(cart); });
+  app.delete('/api/cart/:id', requireAuth, async (req, res) => { await Cart.deleteOne({ _id: req.params.id, userId: req.user.id }); res.status(204).end(); });
+  app.post('/api/checkout', requireAuth, allow('customer', 'business'), async (req, res) => { const b = z.object({ address: z.string().min(5).max(240), shippingChoice: z.enum(['manual', 'automatic']), paymentMethod: z.enum(['sandbox_card', 'sandbox_transfer']).default('sandbox_transfer') }).parse(req.body); const rows = await Cart.find({ userId: req.user.id }); if (!rows.length) return res.status(400).json({ error: 'Keranjang masih kosong.' }); const products = await Promise.all(rows.map(r => Product.findById(r.productId))); if (products.some((p, i) => !p || p.stock < rows[i].quantity)) return res.status(409).json({ error: 'Stok berubah atau tidak mencukupi. Tinjau kembali keranjang.' }); const sellers = [...new Set(products.map(p => String(p.sellerId)))]; if (sellers.length !== 1) return res.status(400).json({ error: 'Untuk demo, satu checkout hanya dapat memproses produk dari satu seller.' }); if (b.shippingChoice === 'manual' && products.some(p => p.shippingType !== 'manual')) return res.status(400).json({ error: 'Produk seller ini tidak menyediakan pengiriman manual.' }); const shipping = b.shippingChoice === 'automatic' ? await shippingAdapter.quote({ products, address: b.address }) : { carrier: products[0].manualCourier, cost: products[0].manualShippingCost, eta: 'Sesuai estimasi seller', trackingNumber: null }; if (b.shippingChoice === 'manual' && (!shipping.carrier || !Number.isFinite(shipping.cost))) return res.status(409).json({ error: 'Seller belum mengatur kurir dan ongkir manual.' }); const items = rows.map((r, i) => ({ productId: products[i].id, sellerId: products[i].sellerId, name: products[i].name, unitPrice: products[i].price, quantity: r.quantity, shippingType: products[i].shippingType })); const total = items.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0) + shipping.cost; const settings = await Config.findOne({ key: 'platform' }); const commissionRate = settings?.value?.commissionRate ?? 0.1; const order = await Order.create({ userId: req.user.id, items, subtotal: total - shipping.cost, shipping, address: b.address, shippingChoice: b.shippingChoice, paymentStatus: 'pending', status: 'awaiting_payment', total, shippingCostSnapshot: shipping.cost, commissionRateSnapshot: commissionRate }); const shipment = await Shipment.create({ orderId: order.id, userId: req.user.id, ...shipping, method: b.shippingChoice, status: 'label_created', tracking: [{ status: 'label_created', note: 'Pengiriman disiapkan.', at: new Date() }] }); setFields(order, { shipmentId: shipment.id }); await order.save(); const payment = await createSandboxPayment(order, b.paymentMethod); setFields(order, { paymentId: payment.id }); await order.save(); await Cart.deleteMany({ userId: req.user.id }); await audit(req.user.id, 'order.created', 'Order', order.id); res.status(201).json({ order, shipment, payment }); });
+  app.get('/api/orders', requireAuth, async (req, res) => { const filter = req.user.roles.includes('admin') || req.user.roles.includes('super_admin') ? {} : { $or: [{ userId: req.user.id }, { 'items.sellerId': req.user.id }] }; res.json(await Order.find(filter).sort({ createdAt: -1 }).limit(100)); });
+  app.get('/api/products/:id/reviews', async (req, res) => {
+    if (!/^[a-f0-9]{24}$/i.test(req.params.id)) return res.status(400).json({ error: 'ID produk tidak valid.' });
+    const rows = await ProductReview.find({ productId: req.params.id }).select('rating review createdAt').sort({ createdAt: -1 }).limit(100).lean();
+    res.json(rows.map(row => ({ ...row, customerName: 'Pembeli terverifikasi' })));
+  });
+  app.post('/api/orders/:id/reviews', requireAuth, async (req, res) => {
+    const order = await Order.findOne({ _id: req.params.id, userId: req.user.id });
+    if (!order || order.paymentStatus !== 'paid') return res.status(404).json({ error: 'Pesanan berbayar tidak ditemukan.' });
+    const shipment = await Shipment.findById(order.shipmentId);
+    if (shipment?.status !== 'delivered') return res.status(409).json({ error: 'Ulasan dapat dikirim setelah barang diterima.' });
+    const body = z.object({ productId: z.string().regex(/^[a-f0-9]{24}$/i), rating: z.number().int().min(1).max(5), review: z.string().trim().min(5).max(1000) }).parse(req.body);
+    if (!order.items.some(item => String(item.productId) === body.productId)) return res.status(403).json({ error: 'Produk tidak termasuk dalam pesanan ini.' });
+    if (await ProductReview.exists({ orderId: order.id, productId: body.productId, userId: req.user.id })) return res.status(409).json({ error: 'Ulasan untuk produk ini sudah dikirim.' });
+    const review = await ProductReview.create({ ...body, orderId: order.id, userId: req.user.id });
+    await audit(req.user.id, 'product.review.created', 'ProductReview', review.id);
+    res.status(201).json(review);
+  });
+  app.post('/api/orders/:id/returns', requireAuth, async (req, res) => {
+    const order = await Order.findOne({ _id: req.params.id, userId: req.user.id, paymentStatus: 'paid' });
+    if (!order) return res.status(404).json({ error: 'Pesanan tidak ditemukan.' });
+    const shipment = await Shipment.findById(order.shipmentId);
+    if (shipment?.status !== 'delivered' || !shipment.deliveredAt) return res.status(409).json({ error: 'Retur hanya dapat diminta setelah pesanan diterima.' });
+    const settings = await Config.findOne({ key: 'platform' });
+    const returnWindowDays = settings?.value?.returnWindowDays ?? 7;
+    if (Date.now() - new Date(shipment.deliveredAt).getTime() > returnWindowDays * 86400000) return res.status(409).json({ error: 'Masa pengajuan retur telah berakhir.' });
+    const body = z.object({ productId: z.string().regex(/^[a-f0-9]{24}$/i), quantity: z.number().int().min(1).max(30), reason: z.string().trim().min(10).max(1000) }).parse(req.body);
+    const item = order.items.find(row => String(row.productId) === body.productId);
+    if (!item || body.quantity > item.quantity) return res.status(400).json({ error: 'Produk atau jumlah retur tidak sesuai pesanan.' });
+    if (await ReturnRequest.exists({ orderId: order.id, productId: body.productId, userId: req.user.id })) return res.status(409).json({ error: 'Permintaan retur produk ini sudah dikirim.' });
+    const request = await ReturnRequest.create({ ...body, orderId: order.id, userId: req.user.id, sellerId: item.sellerId, status: 'requested' });
+    await notify(item.sellerId, 'order.return.requested', 'Pembeli mengajukan retur pesanan.');
+    await audit(req.user.id, 'order.return.requested', 'ReturnRequest', request.id);
+    res.status(201).json(request);
+  });
+  app.get('/api/returns', requireAuth, async (req, res) => {
+    const admin = req.user.roles.some(role => ['admin', 'super_admin'].includes(role));
+    const filter = admin ? {} : { $or: [{ userId: req.user.id }, { sellerId: req.user.id }] };
+    res.json(await ReturnRequest.find(filter).sort({ createdAt: -1 }).limit(200));
+  });
+  app.patch('/api/returns/:id', requireAuth, async (req, res) => {
+    const row = await ReturnRequest.findById(req.params.id);
+    if (!row) return res.status(404).json({ error: 'Permintaan retur tidak ditemukan.' });
+    const admin = req.user.roles.some(role => ['admin', 'super_admin'].includes(role));
+    if (!admin && String(row.sellerId) !== req.user.id) return res.status(403).json({ error: 'Hanya seller terkait atau admin dapat meninjau retur.' });
+    if (row.status !== 'requested') return res.status(409).json({ error: 'Permintaan retur sudah ditangani.' });
+    const body = z.object({ decision: z.enum(['approved', 'rejected']), reason: z.string().trim().min(5).max(500) }).parse(req.body);
+    setFields(row, { status: body.decision, decisionReason: body.reason, reviewedBy: req.user.id, reviewedAt: new Date() }); await row.save();
+    await notify(row.userId, 'order.return.updated', `Status retur: ${row.status}. ${body.reason}`);
+    await audit(req.user.id, `order.return.${row.status}`, 'ReturnRequest', row.id);
+    res.json(row);
+  });
+  app.post('/api/orders/:id/pay', requireAuth, async (req, res) => {
+    const result = await settleSandboxPayment({ orderId: req.params.id, userId: req.user.id });
+    if (!result) return res.status(404).json({ error: 'Pesanan tidak ditemukan.' });
+    if (result.conflict) return res.status(409).json({ error: result.conflict });
+    if (!result.duplicate) {
+      await notify(result.order.userId, 'order.paid', 'Pembayaran simulasi berhasil. Pesanan diproses.');
+      await audit(req.user.id, 'payment.sandbox.paid', 'Order', result.order.id);
+    }
+    res.json(result);
+  });
+  app.post('/api/payments/webhook/sandbox', async (req, res) => {
+    const secret = process.env.PAYMENT_WEBHOOK_SECRET;
+    if (!secret || secret.length < 32) return res.status(503).json({ error: 'PAYMENT_WEBHOOK_SECRET minimal 32 karakter dan wajib dikonfigurasi.' });
+    const supplied = String(req.get('x-payment-signature') || '').toLowerCase();
+    const expected = createHmac('sha256', secret).update(req.rawBody || Buffer.alloc(0)).digest('hex');
+    const suppliedBuffer = Buffer.from(supplied, 'utf8'), expectedBuffer = Buffer.from(expected, 'utf8');
+    if (suppliedBuffer.length !== expectedBuffer.length || !timingSafeEqual(suppliedBuffer, expectedBuffer)) return res.status(401).json({ error: 'Tanda tangan webhook tidak valid.' });
+    const event = z.object({ eventId: z.string().min(8).max(120), paymentId: z.string().regex(/^[a-f0-9]{24}$/i), orderId: z.string().regex(/^[a-f0-9]{24}$/i), status: z.literal('paid') }).parse(req.body);
+    const result = await settleSandboxPayment({ orderId: event.orderId, paymentId: event.paymentId, eventId: event.eventId });
+    if (!result) return res.status(404).json({ error: 'Transaksi tidak ditemukan.' });
+    if (result.conflict) return res.status(409).json({ error: result.conflict });
+    if (result.order.paymentStatus === 'paid' && !result.duplicate) {
+      await notify(result.order.userId, 'order.paid', 'Pembayaran simulasi terverifikasi. Pesanan diproses.');
+      await audit('sandbox-webhook', 'payment.webhook.paid', 'Payment', result.payment.id);
+    }
+    res.json({ received: true, duplicate: Boolean(result.duplicate), order: result.order, payment: result.payment });
+  });
+  app.get('/api/shipments', requireAuth, async (req, res) => { const orders = await Order.find({ $or: [{ userId: req.user.id }, { 'items.sellerId': req.user.id }] }).select('_id'); const filter = req.user.roles.some(r => ['admin', 'super_admin'].includes(r)) ? {} : { orderId: { $in: orders.map(o => o.id) } }; res.json(await Shipment.find(filter).sort({ createdAt: -1 })); });
+  app.patch('/api/shipments/:id', requireAuth, async (req, res) => { const row = await Shipment.findById(req.params.id), order = row && await Order.findById(row.orderId); if (!row || !order) return res.status(404).json({ error: 'Pengiriman tidak ditemukan.' }); const sellerCan = order.items.some(i => String(i.sellerId) === req.user.id); if (!sellerCan && !req.user.roles.some(r => ['admin', 'super_admin'].includes(r))) return res.status(403).json({ error: 'Hanya seller pesanan atau admin dapat mengubah pengiriman.' }); const b = z.object({ status: z.enum(['awaiting_seller', 'picked_up', 'in_transit', 'delivered', 'exception']), trackingNumber: z.string().max(100).optional(), note: z.string().max(300).optional() }).parse(req.body); if (row.method !== 'manual' && !req.user.roles.includes('admin')) return res.status(409).json({ error: 'Pembaruan status logistik otomatis dikelola adapter logistik.' }); setFields(row, { status: b.status, ...(b.trackingNumber !== undefined ? { trackingNumber: b.trackingNumber } : {}), ...(b.status === 'delivered' ? { deliveredAt: new Date() } : {}), tracking: [...row.tracking, { status: b.status, note: b.note || '', at: new Date() }] }); await row.save(); await audit(req.user.id, 'shipment.updated', 'Shipment', row.id); res.json(row); });
+  app.post('/api/shipments/:id/sync', requireAuth, allow('seller'), async (req, res) => {
+    const shipment = await Shipment.findById(req.params.id);
+    const order = shipment && await Order.findById(shipment.orderId);
+    if (!shipment || !order) return res.status(404).json({ error: 'Pengiriman tidak ditemukan.' });
+    if (!order.items.some(item => String(item.sellerId) === req.user.id)) return res.status(403).json({ error: 'Hanya seller pesanan yang dapat meminta sinkronisasi mock.' });
+    if (shipment.method !== 'automatic') return res.status(409).json({ error: 'Sinkronisasi hanya berlaku untuk pengiriman otomatis.' });
+    const nextStatus = { picked_up: 'in_transit', in_transit: 'delivered' }[shipment.status];
+    if (!nextStatus) return res.status(409).json({ error: 'Tidak ada pembaruan simulasi berikutnya.' });
+    setFields(shipment, { status: nextStatus, ...(nextStatus === 'delivered' ? { deliveredAt: new Date() } : {}), tracking: [...shipment.tracking, { status: nextStatus, note: `Pembaruan logistik otomatis simulasi: ${nextStatus}.`, at: new Date() }] });
+    await shipment.save();
+    await notify(order.userId, 'shipment.updated', `Status pengiriman: ${nextStatus}.`);
+    await audit(req.user.id, 'shipment.mock.synced', 'Shipment', shipment.id);
+    res.json(shipment);
+  });
+}

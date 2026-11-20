@@ -1,0 +1,68 @@
+import 'dotenv/config';
+import express from 'express';
+import cors from 'cors';
+import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
+import mongoose from 'mongoose';
+import { createServer } from 'node:http';
+import { randomUUID } from 'node:crypto';
+import { Server as SocketServer } from 'socket.io';
+import jwt from 'jsonwebtoken';
+import { ZodError } from 'zod';
+import { registerRoutes, seedBase, setRealtime } from './domain.js';
+import { hasAnyRole } from './domain/shared.js';
+import { Account } from './models.js';
+
+const app = express();
+const server = createServer(app);
+const clientOrigin = process.env.CLIENT_URL || 'http://localhost:5173';
+export const io = new SocketServer(server, { cors: { origin: clientOrigin, methods: ['GET', 'POST', 'PATCH'] } });
+setRealtime(io);
+app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+app.use(cors({ origin: clientOrigin }));
+app.use('/api', (req, res, next) => {
+  req.requestId = randomUUID();
+  req.startedAt = Date.now();
+  res.setHeader('X-Request-Id', req.requestId);
+  res.on('finish', () => console.info(JSON.stringify({ level: 'info', requestId: req.requestId, method: req.method, path: req.path, status: res.statusCode, durationMs: Date.now() - req.startedAt })));
+  next();
+});
+app.use(express.json({ limit: '1mb', verify: (req, _res, buffer) => { req.rawBody = Buffer.from(buffer); } }));
+app.use('/api/auth', rateLimit({ windowMs: 15 * 60 * 1000, limit: 40, standardHeaders: 'draft-7', legacyHeaders: false }));
+
+const requireAuth = async (req, res, next) => {
+  const token = req.headers.authorization?.replace(/^Bearer\s+/i, '');
+  if (!token) return res.status(401).json({ error: 'Silakan masuk terlebih dahulu.' });
+  try {
+    const payload = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
+    const user = await Account.findById(payload.sub);
+    if (!user || user.status === 'suspended' || Number(payload.ver || 0) !== Number(user.tokenVersion || 0)) return res.status(401).json({ error: 'Sesi tidak valid.' });
+    req.user = { id: user.id, roles: user.roles, activeRole: user.activeRole, businessId: user.businessId || null };
+    next();
+  } catch { return res.status(401).json({ error: 'Sesi berakhir, silakan masuk kembali.' }); }
+};
+const allow = (...roles) => (req, res, next) => hasAnyRole(req.user.roles, roles) ? next() : res.status(403).json({ error: 'Peran akun tidak memiliki akses.' });
+io.use(async (socket, next) => { try { const p = jwt.verify(socket.handshake.auth?.token || '', process.env.JWT_SECRET, { algorithms: ['HS256'] }); const user = await Account.findById(p.sub).select('tokenVersion status'); if (!user || user.status === 'suspended' || Number(p.ver || 0) !== Number(user.tokenVersion || 0)) return next(new Error('unauthorized')); socket.userId = p.sub; next(); } catch { next(new Error('unauthorized')); } });
+io.on('connection', socket => socket.join(`user:${socket.userId}`));
+for (const method of ['get', 'post', 'patch', 'put', 'delete']) {
+  const register = app[method].bind(app);
+  app[method] = (path, ...handlers) => register(path, ...handlers.map(handler => (req, res, next) => Promise.resolve(handler(req, res, next)).catch(next)));
+}
+registerRoutes(app, { requireAuth, allow });
+app.use('/api', (req, res) => res.status(404).json({ error: 'Endpoint API tidak ditemukan.', requestId: req.requestId }));
+app.use((err, req, res, _next) => {
+  const inputError = err instanceof ZodError || err.type === 'entity.parse.failed' || err.name === 'CastError';
+  const status = inputError ? 400 : err.type === 'entity.too.large' ? 413 : err.code === 11000 ? 409 : 500;
+  const payload = { error: inputError ? 'Input tidak valid.' : status === 413 ? 'Ukuran data melebihi batas 1 MB.' : status === 409 ? 'Data tersebut sudah tersedia.' : 'Terjadi kesalahan pada server.', requestId: req.requestId };
+  if (err instanceof ZodError) payload.details = err.issues.map(issue => ({ path: issue.path.join('.'), message: issue.message }));
+  if (status >= 500) console.error(JSON.stringify({ level: 'error', requestId: req.requestId, method: req.method, path: req.path, name: err.name, message: err.message, stack: err.stack }));
+  res.status(status).json(payload);
+});
+
+const port = Number(process.env.PORT || 4000);
+if (!process.env.JWT_SECRET || process.env.JWT_SECRET.length < 32) throw new Error('JWT_SECRET harus berisi sedikitnya 32 karakter. Salin server/.env.example ke server/.env dan atur secret acak.');
+if (!process.env.MONGO_URI) throw new Error('MONGO_URI belum diatur. Salin server/.env.example ke server/.env.');
+await mongoose.connect(process.env.MONGO_URI);
+await seedBase();
+server.listen(port, () => console.log(`TechCare API listening at http://localhost:${port}`));
+
