@@ -10,4 +10,6 @@ server/.env
 .env.*
 !.env.example
 .vercel/
+MONITOR_PROGRESS.md
+PRD.md
 *.log
