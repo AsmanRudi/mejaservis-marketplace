@@ -95,7 +95,13 @@ Copy-Item server/.env.example server/.env
 
 Isi `server/.env` dengan secret lokal acak untuk `JWT_SECRET` dan `PAYMENT_WEBHOOK_SECRET` (masing-masing minimal 32 karakter). Untuk lokal, `MONGO_URI` contoh sudah mengarah ke replica set port 27018. File `server/.env` tidak di-commit.
 
-`SUPER_ADMIN_EMAIL` opsional. Atur ke email akun yang sudah terdaftar untuk menjadikannya super admin saat API mulai. Untuk menguji reset sandi lokal, aktifkan `PASSWORD_RESET_DEMO=true`; token akan dicetak di terminal server.
+`SUPER_ADMIN_EMAIL` opsional untuk development. Produksi memakai perintah bootstrap khusus agar email admin tidak dapat direbut melalui pendaftaran publik; panduannya ada di [docs/DEPLOY_VERCEL.md](docs/DEPLOY_VERCEL.md). Untuk menguji reset sandi lokal, aktifkan `PASSWORD_RESET_DEMO=true`; token akan dicetak di terminal server.
+
+Chat bantuan MejaServis berjalan dalam **Mode demo** tanpa provider AI, dengan analisis aturan dasar untuk keluhan umum. Untuk jawaban AI, atur `OPENAI_API_KEY` di `server/.env`; opsional, pilih model melalui `OPENAI_MODEL` (default `gpt-6-luna`). Kunci hanya disimpan di server. Pesan chat tidak disimpan ke database; saat AI aktif, riwayat percakapan terakhir dikirim ke OpenAI untuk membuat jawaban. Hindari mengirim PIN, kata sandi, OTP, IMEI, atau data pribadi.
+
+Notifikasi WhatsApp opsional memakai WhatsApp Business Cloud API. Atur `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, dan nama template Utility yang sudah disetujui Meta (`WHATSAPP_TEMPLATE_NAME`, bahasa `WHATSAPP_TEMPLATE_LANGUAGE`). Template harus memiliki body seperti `MejaServis: {{1}}`. Untuk menerima status pengiriman, daftarkan callback `https://<domain-api>/api/webhooks/whatsapp` di Meta dan atur `WHATSAPP_APP_SECRET` serta `WHATSAPP_WEBHOOK_VERIFY_TOKEN`. Simpan semua nilai rahasia hanya di `server/.env`; sesuaikan versi Graph API melalui `WHATSAPP_GRAPH_API_VERSION`.
+
+Setiap pengguna mengatur nomor dan persetujuan pesan WhatsApp sendiri di bagian **Ruang saya → Notifikasi WhatsApp**. Nomor dinormalisasi untuk format internasional Indonesia; pindah nomor akan mencabut persetujuan sebelumnya. Tanpa persetujuan, nomor valid, kredensial API, dan template aktif, notifikasi tetap muncul di aplikasi tetapi WhatsApp tidak dikirim. Status penerimaan provider tidak selalu berarti pesan sudah sampai; status akhir dilaporkan melalui webhook.
 
 ### 3. Jalankan aplikasi
 
@@ -162,12 +168,13 @@ Unit test mencakup aturan role, transisi status servis, syarat persetujuan quota
 
 ## Batasan demo
 
-- Diagnosis AI, pembayaran, payout, notifikasi email, dan integrasi logistik memakai adapter simulasi.
+- Chat asisten memakai analisis aturan dasar dalam Mode demo; jawaban AI aktif hanya setelah provider dikonfigurasi. WhatsApp memerlukan akun Cloud API, template Meta yang disetujui, konfigurasi server, dan opt-in pengguna; integrasi live tidak aktif di demo tanpa konfigurasi tersebut.
+- Pembayaran, payout, notifikasi email, dan integrasi logistik memakai adapter simulasi.
 - Pembayaran, refund, serta payout demo tidak memindahkan dana nyata.
 - Reset sandi menggunakan adapter email demo; email/SMS eksternal belum terhubung.
 - Foto servis disimpan di dokumen tiket dengan batas maksimal tiga gambar, 200 KB per gambar.
 - Data demo dan akun bersama bukan untuk produksi. Sebelum peluncuran, siapkan kebijakan privasi, penyimpanan media, provider resmi, backup, observability, dan audit keamanan.
-- Deployment staging masih menunggu proyek Vercel dan database replica set terkelola.
+- Panduan menyiapkan dua proyek Vercel (frontend dan API) tersedia di [docs/DEPLOY_VERCEL.md](docs/DEPLOY_VERCEL.md). Deployment menunggu URI MongoDB Atlas produksi.
 
 ## Dokumentasi proyek
 

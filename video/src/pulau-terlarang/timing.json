@@ -1,0 +1,247 @@
+{
+  "duration": 46.419999999999995,
+  "scenes": [
+    {
+      "id": 0,
+      "start": 0.5,
+      "end": 4.808,
+      "text": "You and two pirates wash ashore on a forbidden island."
+    },
+    {
+      "id": 1,
+      "start": 4.808,
+      "end": 8.347999999999999,
+      "text": "Dozens of eyes follow you through the trees."
+    },
+    {
+      "id": 2,
+      "start": 8.347999999999999,
+      "end": 11.575999999999999,
+      "text": "A giant serpent blocks your path."
+    },
+    {
+      "id": 3,
+      "start": 11.575999999999999,
+      "end": 14.515999999999998,
+      "text": "You race back toward the beach."
+    },
+    {
+      "id": 4,
+      "start": 14.515999999999998,
+      "end": 18.727999999999998,
+      "text": "Then the captain hears his mother calling from the forest."
+    },
+    {
+      "id": 5,
+      "start": 18.727999999999998,
+      "end": 21.955999999999996,
+      "text": "But his mother died ten years ago."
+    },
+    {
+      "id": 6,
+      "start": 21.955999999999996,
+      "end": 26.575999999999997,
+      "text": "Do not look back! the captain shouts."
+    },
+    {
+      "id": 7,
+      "start": 26.575999999999997,
+      "end": 31.003999999999998,
+      "text": "You cut the rope, raise the sail, and escape the island."
+    },
+    {
+      "id": 8,
+      "start": 31.003999999999998,
+      "end": 35.096,
+      "text": "At sunrise, the three of you finally breathe again."
+    },
+    {
+      "id": 9,
+      "start": 35.096,
+      "end": 38.684,
+      "text": "But four shadows stretch across the water."
+    },
+    {
+      "id": 10,
+      "start": 38.684,
+      "end": 42.151999999999994,
+      "text": "Someone whispers behind the captain."
+    },
+    {
+      "id": 11,
+      "start": 42.151999999999994,
+      "end": 45.019999999999996,
+      "text": "Thank you for taking me home."
+    }
+  ],
+  "captions": [
+    {
+      "text": "You and two pirates wash",
+      "startMs": 604,
+      "endMs": 1988,
+      "timestampMs": 604,
+      "confidence": null
+    },
+    {
+      "text": "ashore on a forbidden island",
+      "startMs": 2015,
+      "endMs": 3668,
+      "timestampMs": 2015,
+      "confidence": null
+    },
+    {
+      "text": "Dozens of eyes follow you",
+      "startMs": 4912,
+      "endMs": 6269,
+      "timestampMs": 4912,
+      "confidence": null
+    },
+    {
+      "text": "through the trees",
+      "startMs": 6296,
+      "endMs": 7210,
+      "timestampMs": 6296,
+      "confidence": null
+    },
+    {
+      "text": "A giant serpent blocks your",
+      "startMs": 8452,
+      "endMs": 9944,
+      "timestampMs": 8452,
+      "confidence": null
+    },
+    {
+      "text": "path",
+      "startMs": 9957,
+      "endMs": 10441,
+      "timestampMs": 9957,
+      "confidence": null
+    },
+    {
+      "text": "You race back toward the",
+      "startMs": 11680,
+      "endMs": 12916,
+      "timestampMs": 11680,
+      "confidence": null
+    },
+    {
+      "text": "beach",
+      "startMs": 12943,
+      "endMs": 13373,
+      "timestampMs": 12943,
+      "confidence": null
+    },
+    {
+      "text": "Then the captain hears his",
+      "startMs": 14620,
+      "endMs": 15950,
+      "timestampMs": 14620,
+      "confidence": null
+    },
+    {
+      "text": "mother calling from the forest",
+      "startMs": 15977,
+      "endMs": 17590,
+      "timestampMs": 15977,
+      "confidence": null
+    },
+    {
+      "text": "But his mother died ten",
+      "startMs": 18832,
+      "endMs": 20136,
+      "timestampMs": 18832,
+      "confidence": null
+    },
+    {
+      "text": "years ago",
+      "startMs": 20162,
+      "endMs": 20821,
+      "timestampMs": 20162,
+      "confidence": null
+    },
+    {
+      "text": "Do not look back the",
+      "startMs": 22060,
+      "endMs": 24322,
+      "timestampMs": 22060,
+      "confidence": null
+    },
+    {
+      "text": "captain shouts",
+      "startMs": 24348,
+      "endMs": 25437,
+      "timestampMs": 24348,
+      "confidence": null
+    },
+    {
+      "text": "You cut the rope raise",
+      "startMs": 26680,
+      "endMs": 27984,
+      "timestampMs": 26680,
+      "confidence": null
+    },
+    {
+      "text": "the sail and escape the",
+      "startMs": 28010,
+      "endMs": 29368,
+      "timestampMs": 28010,
+      "confidence": null
+    },
+    {
+      "text": "island",
+      "startMs": 29381,
+      "endMs": 29865,
+      "timestampMs": 29381,
+      "confidence": null
+    },
+    {
+      "text": "At sunrise the three of",
+      "startMs": 31108,
+      "endMs": 32640,
+      "timestampMs": 31108,
+      "confidence": null
+    },
+    {
+      "text": "you finally breathe again",
+      "startMs": 32667,
+      "endMs": 33957,
+      "timestampMs": 32667,
+      "confidence": null
+    },
+    {
+      "text": "But four shadows stretch across",
+      "startMs": 35200,
+      "endMs": 36920,
+      "timestampMs": 35200,
+      "confidence": null
+    },
+    {
+      "text": "the water",
+      "startMs": 36947,
+      "endMs": 37538,
+      "timestampMs": 36947,
+      "confidence": null
+    },
+    {
+      "text": "Someone whispers behind the captain",
+      "startMs": 38788,
+      "endMs": 41019,
+      "timestampMs": 38788,
+      "confidence": null
+    },
+    {
+      "text": "Thank you for taking me",
+      "startMs": 42256,
+      "endMs": 43465,
+      "timestampMs": 42256,
+      "confidence": null
+    },
+    {
+      "text": "home",
+      "startMs": 43492,
+      "endMs": 43896,
+      "timestampMs": 43492,
+      "confidence": null
+    }
+  ]
+}

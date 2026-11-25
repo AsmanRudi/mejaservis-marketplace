@@ -1,64 +1,604 @@
 import { z } from 'zod';
 import * as db from '../models.js';
-const { Account, RoleApplication, TechnicianProfile, SellerProfile, BusinessProfile, Device, ServiceCategory, ServiceRequest, DiagnosisReport, ServiceQuote, Warranty, WarrantyClaim, Product, Cart, Order, Shipment, Payment, LedgerEntry, PayoutRequest, Message, Notification, Dispute, AuditLog, PaymentWebhookEvent, PasswordResetToken, ProductReview, ReturnRequest, Config } = db;
-import { ROLES, serviceSteps, safe, serviceRow, money, audit, notify, logActivity, ownsService, isValidServiceImage, findBusinessProfile, shippingAdapter, createSandboxPayment, settleSandboxPayment, setFields, canTransitionService, canStartPaidRepair } from './shared.js';
+const {
+  Account,
+  RoleApplication,
+  TechnicianProfile,
+  SellerProfile,
+  BusinessProfile,
+  Device,
+  ServiceCategory,
+  ServiceRequest,
+  DiagnosisReport,
+  ServiceQuote,
+  ServiceReview,
+  Warranty,
+  WarrantyClaim,
+  Product,
+  Cart,
+  Order,
+  Shipment,
+  Payment,
+  LedgerEntry,
+  PayoutRequest,
+  Message,
+  Notification,
+  Dispute,
+  AuditLog,
+  PaymentWebhookEvent,
+  PasswordResetToken,
+  ProductReview,
+  ReturnRequest,
+  Config,
+} = db;
+import {
+  ROLES,
+  serviceSteps,
+  safe,
+  serviceRow,
+  money,
+  audit,
+  notify,
+  notifyAdmins,
+  logActivity,
+  ownsService,
+  isValidServiceImage,
+  findBusinessProfile,
+  shippingAdapter,
+  createSandboxPayment,
+  settleSandboxPayment,
+  setFields,
+  canTransitionService,
+  canStartPaidRepair,
+  canAssignTechnician,
+  scheduleConflictFilter,
+} from './shared.js';
 export function registerServiceRoutes(app, { requireAuth, allow }) {
-  app.get('/api/services/categories', async (_req, res) => res.json(await ServiceCategory.find({ active: true }).sort({ name: 1 })));
+  app.get('/api/services/categories', async (_req, res) =>
+    res.json(await ServiceCategory.find({ active: true }).sort({ name: 1 }))
+  );
   app.get('/api/services/technicians', async (_req, res) => {
     const profiles = await TechnicianProfile.find({ available: true, verified: true });
-    const rows = await Promise.all(profiles.map(async p => ({ ...p.toObject(), user: await Account.findById(p.userId).select('name') })));
+    const rows = await Promise.all(
+      profiles.map(async (p) => ({
+        ...p.toObject(),
+        user: await Account.findById(p.userId).select('name'),
+      }))
+    );
     res.json(rows.sort((a, b) => b.rating - a.rating || b.jobsDone - a.jobsDone));
   });
   app.get('/api/services', requireAuth, async (req, res) => {
-    const admin = req.user.roles.some(role => ['admin', 'super_admin'].includes(role));
-    const technician = req.user.roles.includes('technician_internal') || req.user.roles.includes('technician_partner');
-    const business = req.user.roles.includes('business') ? await findBusinessProfile(req.user.id) : null;
-    const filter = admin ? {} : technician ? { $or: [{ technicianId: req.user.id }, { status: 'requested', technicianId: null }] } : { $or: [{ customerId: req.user.id }, ...(business?._id ? [{ businessId: business._id }] : req.user.businessId ? [{ businessId: req.user.businessId }] : [])] };
+    const admin = req.user.roles.some((role) => ['admin', 'super_admin'].includes(role));
+    const technician =
+      req.user.roles.includes('technician_internal') ||
+      req.user.roles.includes('technician_partner');
+    const business = req.user.roles.includes('business')
+      ? await findBusinessProfile(req.user.id)
+      : null;
+    const filter = admin
+      ? {}
+      : technician
+        ? { $or: [{ technicianId: req.user.id }, { status: 'requested', technicianId: null }] }
+        : {
+            $or: [
+              { customerId: req.user.id },
+              ...(business?._id
+                ? [{ businessId: business._id }]
+                : req.user.businessId
+                  ? [{ businessId: req.user.businessId }]
+                  : []),
+            ],
+          };
     const rows = await ServiceRequest.find(filter).sort({ createdAt: -1 }).limit(100);
     res.json(await Promise.all(rows.map(serviceRow)));
   });
   app.post('/api/services', requireAuth, allow('customer', 'business'), async (req, res) => {
-    const body = z.object({ device: z.object({ brand: z.string().min(1).max(50), model: z.string().min(1).max(80), type: z.enum(['Phone', 'Laptop', 'Tablet', 'Other']).default('Phone') }), categoryId: z.string().optional(), category: z.string().min(2).max(100), complaint: z.string().min(10).max(1500), method: z.enum(['walk_in', 'technician_visit', 'pickup_delivery']), preferredTechnicianId: z.string().optional(), scheduledAt: z.string().datetime().optional(), address: z.string().max(240).optional(), businessRequest: z.boolean().default(false), media: z.array(z.string().max(280000).refine(isValidServiceImage, 'Foto tidak valid atau lebih dari 200 KB')).max(3).default([]), devices: z.array(z.object({ brand: z.string().min(1).max(50), model: z.string().min(1).max(80), type: z.enum(['Phone', 'Laptop', 'Tablet', 'Other']).default('Phone'), category: z.string().min(2).max(100), complaint: z.string().min(10).max(1500) })).max(25).optional() }).parse(req.body);
-    if (body.scheduledAt && Date.parse(body.scheduledAt) <= Date.now()) return res.status(400).json({ error: 'Jadwal servis harus berada di waktu mendatang.' });
+    const body = z
+      .object({
+        device: z.object({
+          brand: z.string().min(1).max(50),
+          model: z.string().min(1).max(80),
+          type: z.enum(['Phone', 'Laptop', 'Tablet', 'Other']).default('Phone'),
+        }),
+        categoryId: z.string().optional(),
+        category: z.string().min(2).max(100),
+        complaint: z.string().min(10).max(1500),
+        method: z.enum(['walk_in', 'technician_visit', 'pickup_delivery']),
+        preferredTechnicianId: z.string().optional(),
+        scheduledAt: z.string().datetime().optional(),
+        address: z.string().max(240).optional(),
+        businessRequest: z.boolean().default(false),
+        media: z
+          .array(
+            z
+              .string()
+              .max(280000)
+              .refine(isValidServiceImage, 'Foto tidak valid atau lebih dari 200 KB')
+          )
+          .max(3)
+          .default([]),
+        devices: z
+          .array(
+            z.object({
+              brand: z.string().min(1).max(50),
+              model: z.string().min(1).max(80),
+              type: z.enum(['Phone', 'Laptop', 'Tablet', 'Other']).default('Phone'),
+              category: z.string().min(2).max(100),
+              complaint: z.string().min(10).max(1500),
+            })
+          )
+          .max(25)
+          .optional(),
+      })
+      .parse(req.body);
+    if (body.scheduledAt && Date.parse(body.scheduledAt) <= Date.now())
+      return res.status(400).json({ error: 'Jadwal servis harus berada di waktu mendatang.' });
     let technicianId = body.preferredTechnicianId || null;
     if (technicianId) {
-      const profile = await TechnicianProfile.findOne({ userId: technicianId, available: true, verified: true });
-      if (!profile || !profile.methods?.includes(body.method)) return res.status(400).json({ error: 'Teknisi tidak tersedia untuk metode servis ini.' });
+      const profile = await TechnicianProfile.findOne({
+        userId: technicianId,
+        available: true,
+        verified: true,
+      });
+      if (!profile || !profile.methods?.includes(body.method))
+        return res.status(400).json({ error: 'Teknisi tidak tersedia untuk metode servis ini.' });
+      if (body.scheduledAt) {
+        const conflict = await ServiceRequest.exists({
+          technicianId,
+          status: { $nin: ['cancelled', 'delivered'] },
+          ...scheduleConflictFilter(body.scheduledAt),
+        });
+        if (conflict)
+          return res.status(409).json({ error: 'Jadwal teknisi sudah terisi pada waktu tersebut.' });
+      }
     } else {
-      const candidates = await TechnicianProfile.find({ available: true, verified: true, methods: body.method });
-      const ranked = candidates.map(p => ({ p, score: (p.skills?.some(skill => skill.toLowerCase() === body.category.toLowerCase()) ? 100 : 0) + (body.address && p.areas?.some(area => body.address.toLowerCase().includes(area.toLowerCase())) ? 20 : 0) + (p.rating || 0) * 10 + (p.jobsDone || 0) / 1000 })).sort((a, b) => b.score - a.score || String(a.p.userId).localeCompare(String(b.p.userId)));
+      const candidates = await TechnicianProfile.find({
+        available: true,
+        verified: true,
+        methods: body.method,
+      });
+      const busyTechnicians = body.scheduledAt
+        ? await ServiceRequest.distinct('technicianId', {
+            status: { $nin: ['cancelled', 'delivered'] },
+            ...scheduleConflictFilter(body.scheduledAt),
+          })
+        : [];
+      const ranked = candidates
+        .filter((p) => !busyTechnicians.some((id) => String(id) === String(p.userId)))
+        .map((p) => ({
+          p,
+          score:
+            (p.skills?.some((skill) => skill.toLowerCase() === body.category.toLowerCase())
+              ? 100
+              : 0) +
+            (body.address &&
+            p.areas?.some((area) => body.address.toLowerCase().includes(area.toLowerCase()))
+              ? 20
+              : 0) +
+            (p.rating || 0) * 10 +
+            (p.jobsDone || 0) / 1000,
+        }))
+        .sort((a, b) => b.score - a.score || String(a.p.userId).localeCompare(String(b.p.userId)));
       technicianId = ranked[0]?.p.userId || null;
     }
     const made = [];
     const businessProfile = body.businessRequest ? await findBusinessProfile(req.user.id) : null;
-    if (body.businessRequest && !businessProfile) return res.status(403).json({ error: 'Profil bisnis aktif diperlukan untuk permintaan massal.' });
-    const requests = body.businessRequest && body.devices?.length ? body.devices.map(d => ({ device: { brand: d.brand, model: d.model, type: d.type }, category: d.category, complaint: d.complaint })) : [{ device: body.device, category: body.category, complaint: body.complaint }];
+    if (body.businessRequest && !businessProfile)
+      return res
+        .status(403)
+        .json({ error: 'Profil bisnis aktif diperlukan untuk permintaan massal.' });
+    const requests =
+      body.businessRequest && body.devices?.length
+        ? body.devices.map((d) => ({
+            device: { brand: d.brand, model: d.model, type: d.type },
+            category: d.category,
+            complaint: d.complaint,
+          }))
+        : [{ device: body.device, category: body.category, complaint: body.complaint }];
     for (const d of requests) {
-      const risk = /baterai.*(bengkak|panas)|terbakar|asap|kejutan listrik|tersengat/i.test(d.complaint);
-      const ai = { summary: risk ? 'Ada indikasi risiko keselamatan. Hentikan penggunaan dan serahkan perangkat kepada teknisi kompeten.' : `Keluhan ${d.category.toLowerCase()} pada ${d.device.brand} ${d.device.model}. Teknisi perlu memeriksa perangkat untuk memastikan penyebab.`, possibleCauses: risk ? ['Potensi risiko baterai atau kelistrikan'] : ['Komponen terkait mungkin perlu pemeriksaan', 'Kerusakan perangkat lunak atau konektor perlu disingkirkan'], followUpQuestions: ['Kapan masalah pertama kali muncul?', 'Apakah perangkat pernah jatuh atau terkena cairan?'], suggestedCategory: d.category, safetyFlag: risk, disclaimer: 'Indikasi AI bukan diagnosis final. Diagnosis akhir dilakukan teknisi.' };
+      const risk = /baterai.*(bengkak|panas)|terbakar|asap|kejutan listrik|tersengat/i.test(
+        d.complaint
+      );
+      const ai = {
+        summary: risk
+          ? 'Ada indikasi risiko keselamatan. Hentikan penggunaan dan serahkan perangkat kepada teknisi kompeten.'
+          : `Keluhan ${d.category.toLowerCase()} pada ${d.device.brand} ${d.device.model}. Teknisi perlu memeriksa perangkat untuk memastikan penyebab.`,
+        possibleCauses: risk
+          ? ['Potensi risiko baterai atau kelistrikan']
+          : [
+              'Komponen terkait mungkin perlu pemeriksaan',
+              'Kerusakan perangkat lunak atau konektor perlu disingkirkan',
+            ],
+        followUpQuestions: [
+          'Kapan masalah pertama kali muncul?',
+          'Apakah perangkat pernah jatuh atau terkena cairan?',
+        ],
+        suggestedCategory: d.category,
+        safetyFlag: risk,
+        disclaimer: 'Indikasi AI bukan diagnosis final. Diagnosis akhir dilakukan teknisi.',
+      };
       const account = await Account.findById(req.user.id).select('businessId');
-      const row = await ServiceRequest.create({ ...d, customerId: req.user.id, businessId: body.businessRequest ? businessProfile.id : null, media: body.businessRequest ? [] : body.media, technicianId, method: body.method, scheduledAt: body.scheduledAt, address: body.address, status: 'requested', activity: [{ event: 'requested', actorId: req.user.id, note: 'Permintaan servis dibuat.' }], quoteApproved: false, diagnosisFee: 0 });
-      await DiagnosisReport.create({ requestId: row.id, type: 'ai_initial', ...ai, model: 'deterministic-demo-adapter' });
-      setFields(row, { diagnosis: ai }); await row.save();
+      const row = await ServiceRequest.create({
+        ...d,
+        customerId: req.user.id,
+        businessId: body.businessRequest ? businessProfile.id : null,
+        media: body.businessRequest ? [] : body.media,
+        technicianId,
+        method: body.method,
+        scheduledAt: body.scheduledAt ? new Date(body.scheduledAt) : undefined,
+        address: body.address,
+        status: 'requested',
+        activity: [{ event: 'requested', actorId: req.user.id, note: 'Permintaan servis dibuat.' }],
+        quoteApproved: false,
+        diagnosisFee: 0,
+      });
+      await DiagnosisReport.create({
+        requestId: row.id,
+        type: 'ai_initial',
+        ...ai,
+        model: 'deterministic-demo-adapter',
+      });
+      setFields(row, { diagnosis: ai });
+      await row.save();
       await notify(technicianId, 'service.new', `Tiket servis baru: ${d.category}.`);
       made.push(row);
     }
-    await audit(req.user.id, 'service.created', 'ServiceRequest', made.map(x => x.id));
+    await audit(
+      req.user.id,
+      'service.created',
+      'ServiceRequest',
+      made.map((x) => x.id)
+    );
     res.status(201).json({ requests: made, request: made[0] });
   });
-  app.get('/api/services/:id', requireAuth, async (req, res) => { const row = await ServiceRequest.findById(req.params.id); if (!row) return res.status(404).json({ error: 'Tiket tidak ditemukan.' }); if (!ownsService(req.user, row)) return res.status(403).json({ error: 'Tidak berhak melihat tiket ini.' }); const [diagnoses, quotes, messages, claims] = await Promise.all([DiagnosisReport.find({ requestId: row.id }).sort({ createdAt: -1 }), ServiceQuote.find({ requestId: row.id }).sort({ revision: -1 }), Message.find({ contextType: 'service', contextId: row.id }).sort({ createdAt: 1 }), WarrantyClaim.find({ requestId: row.id }).sort({ createdAt: -1 })]); res.json({ request: row, diagnoses, quotes, activity: row.activity || [], messages, claims, warranty: await Warranty.findOne({ requestId: row.id }) }); });
-  app.post('/api/services/:id/assign', requireAuth, allow('technician_internal', 'technician_partner', 'admin'), async (req, res) => { const row = await ServiceRequest.findById(req.params.id); if (!row) return res.status(404).json({ error: 'Tiket tidak ditemukan.' }); const target = req.body.technicianId || req.user.id; const profile = await TechnicianProfile.findOne({ userId: target, available: true, verified: true }); if (!profile && !req.user.roles.includes('admin')) return res.status(403).json({ error: 'Profil teknisi terverifikasi diperlukan.' }); if (row.status !== 'requested') return res.status(409).json({ error: 'Penugasan hanya berlaku untuk tiket baru.' }); setFields(row, { technicianId: target, status: 'confirmed' }); logActivity(row, req.user.id, 'confirmed', 'Teknisi menerima tugas.'); await row.save(); await notify(row.customerId, 'service.confirmed', 'Tiket servis telah dikonfirmasi teknisi.'); await audit(req.user.id, 'service.assigned', 'ServiceRequest', row.id); res.json(row); });
-  app.post('/api/services/:id/quotes', requireAuth, allow('technician_internal', 'technician_partner'), async (req, res) => { const row = await ServiceRequest.findById(req.params.id); if (!row || String(row.technicianId) !== req.user.id) return res.status(404).json({ error: 'Tiket teknisi tidak ditemukan.' }); if (!['confirmed', 'diagnosing', 'awaiting_approval', 'approved'].includes(row.status)) return res.status(409).json({ error: 'Tahap tiket belum mengizinkan penawaran.' }); const category = await ServiceCategory.findOne({ name: row.category }); const settings = await Config.findOne({ key: 'platform' }); const deviceTypeKey = String(row.device?.type || '').toLowerCase().includes('laptop') ? 'laptop' : 'phone'; const warrantyMinimumDays = Number(category?.warrantyMinimumDays ?? settings?.value?.warrantyDefaults?.[deviceTypeKey] ?? 30); const b = z.object({ diagnosis: z.string().min(5).max(1200), diagnosisFee: money.default(0), visitFee: money.default(0), pickupFee: money.default(0), items: z.array(z.object({ description: z.string().min(2).max(180), amount: money })).min(1).max(20), warrantyDays: z.number().int().min(warrantyMinimumDays).max(3650).default(warrantyMinimumDays), warrantyTerms: z.string().max(1000).default('Garansi sesuai ketentuan servis; tidak mencakup kerusakan baru, benturan, atau cairan.') }).parse(req.body); const revision = (await ServiceQuote.countDocuments({ requestId: row.id })) + 1; const total = b.diagnosisFee + b.visitFee + b.pickupFee + b.items.reduce((n, x) => n + x.amount, 0); const quote = await ServiceQuote.create({ requestId: row.id, technicianId: req.user.id, ...b, total, revision, status: 'pending', warrantySnapshot: { days: b.warrantyDays, terms: b.warrantyTerms } }); setFields(row, { quoteApproved: false, quoteRevision: revision, status: 'awaiting_approval', currentQuoteId: quote.id }); logActivity(row, req.user.id, 'awaiting_approval', `Penawaran revisi ${revision} menunggu persetujuan.`); await row.save(); await notify(row.customerId, 'service.quote', 'Penawaran biaya servis menunggu persetujuan Anda.'); await audit(req.user.id, 'service.quote.created', 'ServiceQuote', quote.id); res.status(201).json(quote); });
-  app.post('/api/services/:id/quotes/:quoteId/decision', requireAuth, async (req, res) => { const row = await ServiceRequest.findById(req.params.id), quote = await ServiceQuote.findById(req.params.quoteId); if (!row || !quote || String(row.customerId) !== req.user.id) return res.status(404).json({ error: 'Penawaran tidak ditemukan.' }); if (row.status !== 'awaiting_approval' || String(row.currentQuoteId) !== quote.id || quote.status !== 'pending') return res.status(409).json({ error: 'Penawaran ini sudah tidak aktif.' }); const { decision } = z.object({ decision: z.enum(['approve', 'reject']) }).parse(req.body); setFields(quote, { status: decision === 'approve' ? 'approved' : 'rejected', decidedAt: new Date(), decisionBy: req.user.id }); await quote.save(); setFields(row, { quoteApproved: decision === 'approve', status: decision === 'approve' ? 'approved' : 'confirmed', approvedQuoteId: decision === 'approve' ? quote.id : null, ...(decision === 'approve' ? { warrantySnapshot: quote.warrantySnapshot } : {}) }); logActivity(row, req.user.id, decision === 'approve' ? 'approved' : 'confirmed', decision === 'approve' ? `Penawaran revisi ${quote.revision} disetujui.` : `Penawaran revisi ${quote.revision} ditolak; teknisi dapat mengirim revisi.`); await row.save(); await audit(req.user.id, `service.quote.${decision}d`, 'ServiceQuote', quote.id); res.json({ request: row, quote }); });
-  app.patch('/api/services/:id/status', requireAuth, async (req, res) => { const row = await ServiceRequest.findById(req.params.id); if (!row) return res.status(404).json({ error: 'Tiket tidak ditemukan.' }); if (!ownsService(req.user, row)) return res.status(403).json({ error: 'Tidak berhak mengubah tiket ini.' }); const { status, note = '' } = z.object({ status: z.enum([...serviceSteps, 'cancelled', 'disputed']), note: z.string().max(500).optional() }).parse(req.body); const admin = req.user.roles.some(r => ['admin', 'super_admin'].includes(r)); const technician = ['technician_internal', 'technician_partner'].some(r => req.user.roles.includes(r)); const customer = String(row.customerId) === req.user.id; const assignedTechnician = technician && String(row.technicianId) === req.user.id; const canAct = status === 'cancelled' ? customer || admin : status === 'disputed' ? customer || admin : assignedTechnician || admin;
-    if (!canAct) return res.status(403).json({ error: 'Peran tidak dapat melakukan perubahan ini.' });
-    if (status === 'cancelled' && !['requested', 'confirmed'].includes(row.status)) return res.status(409).json({ error: 'Tiket tidak dapat dibatalkan pada tahap ini.' });
-    if (status === 'disputed' && ['cancelled', 'disputed'].includes(row.status)) return res.status(409).json({ error: 'Tiket tidak dapat disengketakan pada tahap ini.' });
-    if (!['cancelled', 'disputed'].includes(status) && !canTransitionService(row.status, status)) return res.status(409).json({ error: `Perubahan ${row.status} → ${status} tidak diperbolehkan.` });
-    if (['in_progress', 'quality_check', 'completed', 'delivered'].includes(status) && !canStartPaidRepair(row)) return res.status(409).json({ error: 'Penawaran yang disetujui pelanggan diperlukan sebelum pengerjaan.' });
-    setFields(row, { status }); logActivity(row, req.user.id, status, note || `Status diperbarui menjadi ${status}.`); await row.save(); await notify(row.customerId, 'service.status', `Status servis sekarang: ${status}.`); if (status === 'delivered') { const quote = await ServiceQuote.findById(row.approvedQuoteId); const days = row.warrantySnapshot?.days ?? quote?.warrantyDays ?? 30; if (days > 0) await Warranty.updateOne({ requestId: row.id }, { $setOnInsert: { requestId: row.id, customerId: row.customerId, technicianId: row.technicianId, quoteId: row.approvedQuoteId, issuedAt: new Date(), expiresAt: new Date(Date.now() + days * 86400000), daysSnapshot: days, termsSnapshot: row.warrantySnapshot?.terms || quote?.warrantyTerms } }, { upsert: true }); }
-    if (status === 'disputed') await Dispute.create({ contextType: 'service', contextId: row.id, openedBy: req.user.id, status: 'open', description: note });
-    await audit(req.user.id, `service.status.${status}`, 'ServiceRequest', row.id); res.json(row); });
-  app.post('/api/services/:id/warranty-claims', requireAuth, async (req, res) => { const w = await Warranty.findOne({ requestId: req.params.id, customerId: req.user.id }); if (!w) return res.status(404).json({ error: 'Garansi tidak ditemukan.' }); const body = z.object({ description: z.string().min(10).max(1200) }).parse(req.body); if (new Date() > w.expiresAt) return res.status(409).json({ error: 'Masa garansi telah berakhir.' }); const claim = await WarrantyClaim.create({ requestId: req.params.id, warrantyId: w.id, customerId: req.user.id, technicianId: w.technicianId, ...body, status: 'open' }); await notify(w.technicianId, 'warranty.claim', 'Klaim garansi baru perlu ditinjau.'); await audit(req.user.id, 'warranty.claim.created', 'WarrantyClaim', claim.id); res.status(201).json(claim); });
-  app.patch('/api/warranty-claims/:id', requireAuth, async (req, res) => { const claim = await WarrantyClaim.findById(req.params.id); if (!claim) return res.status(404).json({ error: 'Klaim tidak ditemukan.' }); const admin = req.user.roles.some(r => ['admin', 'super_admin'].includes(r)); if (!admin && String(claim.technicianId) !== req.user.id) return res.status(403).json({ error: 'Tidak berhak menangani klaim ini.' }); const b = z.object({ decision: z.enum(['investigating', 'approved', 'rejected']), reason: z.string().min(5).max(1000) }).parse(req.body); if (!['open', 'investigating'].includes(claim.status)) return res.status(409).json({ error: 'Klaim sudah ditangani.' }); setFields(claim, { status: b.decision, decisionReason: b.reason, reviewedBy: req.user.id, reviewedAt: new Date() }); await claim.save(); await notify(claim.customerId, 'warranty.claim.updated', `Klaim garansi: ${claim.status}. ${b.reason}`); await audit(req.user.id, `warranty.claim.${b.decision}`, 'WarrantyClaim', claim.id); res.json(claim); });
+  app.get('/api/services/:id', requireAuth, async (req, res) => {
+    const row = await ServiceRequest.findById(req.params.id);
+    if (!row) return res.status(404).json({ error: 'Tiket tidak ditemukan.' });
+    if (!ownsService(req.user, row))
+      return res.status(403).json({ error: 'Tidak berhak melihat tiket ini.' });
+    const [diagnoses, quotes, messages, claims, review] = await Promise.all([
+      DiagnosisReport.find({ requestId: row.id }).sort({ createdAt: -1 }),
+      ServiceQuote.find({ requestId: row.id }).sort({ revision: -1 }),
+      Message.find({ contextType: 'service', contextId: row.id }).sort({ createdAt: 1 }),
+      WarrantyClaim.find({ requestId: row.id }).sort({ createdAt: -1 }),
+      ServiceReview.findOne({ requestId: row.id }),
+    ]);
+    res.json({
+      request: row,
+      diagnoses,
+      quotes,
+      activity: row.activity || [],
+      messages,
+      claims,
+      review,
+      warranty: await Warranty.findOne({ requestId: row.id }),
+    });
+  });
+  app.post('/api/services/:id/reviews', requireAuth, async (req, res) => {
+    const row = await ServiceRequest.findById(req.params.id);
+    if (!row || String(row.customerId) !== req.user.id)
+      return res.status(404).json({ error: 'Tiket servis tidak ditemukan.' });
+    if (row.status !== 'delivered' || !row.technicianId)
+      return res.status(409).json({ error: 'Ulasan dapat diberikan setelah perangkat diserahkan.' });
+    const body = z
+      .object({
+        rating: z.number().int().min(1).max(5),
+        review: z.string().trim().min(10).max(1000),
+      })
+      .strict()
+      .parse(req.body);
+    try {
+      const review = await ServiceReview.create({
+        requestId: row.id,
+        customerId: req.user.id,
+        technicianId: row.technicianId,
+        ...body,
+      });
+      const [summary] = await ServiceReview.aggregate([
+        { $match: { technicianId: row.technicianId } },
+        { $group: { _id: null, rating: { $avg: '$rating' }, count: { $sum: 1 } } },
+      ]);
+      const ratingSummary = summary || { rating: body.rating, count: 1 };
+      await TechnicianProfile.updateOne(
+        { userId: row.technicianId },
+        {
+          $set: {
+            rating: Math.round(ratingSummary.rating * 10) / 10,
+            reviewCount: ratingSummary.count,
+          },
+        }
+      );
+      await notify(row.technicianId, 'service.review', 'Pelanggan memberi ulasan setelah servis.');
+      await audit(req.user.id, 'service.review.created', 'ServiceReview', review.id);
+      return res.status(201).json(review);
+    } catch (error) {
+      if (error?.code === 11000)
+        return res.status(409).json({ error: 'Ulasan untuk tiket ini sudah pernah dikirim.' });
+      throw error;
+    }
+  });
+  app.post(
+    '/api/services/:id/assign',
+    requireAuth,
+    allow('technician_internal', 'technician_partner', 'admin', 'super_admin'),
+    async (req, res) => {
+      const row = await ServiceRequest.findById(req.params.id);
+      if (!row) return res.status(404).json({ error: 'Tiket tidak ditemukan.' });
+      const isAdmin = req.user.roles.some((role) => ['admin', 'super_admin'].includes(role));
+      const target = req.body.technicianId || req.user.id;
+      if (!canAssignTechnician({ actorId: req.user.id, targetId: target, isAdmin }))
+        return res.status(403).json({ error: 'Teknisi hanya dapat menerima tugas untuk dirinya.' });
+      const profile = await TechnicianProfile.findOne({
+        userId: target,
+        available: true,
+        verified: true,
+      });
+      if (!profile || !profile.methods?.includes(row.method))
+        return res.status(403).json({ error: 'Profil teknisi terverifikasi diperlukan.' });
+      if (row.status !== 'requested')
+        return res.status(409).json({ error: 'Penugasan hanya berlaku untuk tiket baru.' });
+      if (row.scheduledAt) {
+        const conflict = await ServiceRequest.exists({
+          _id: { $ne: row._id },
+          technicianId: target,
+          status: { $nin: ['cancelled', 'delivered'] },
+          ...scheduleConflictFilter(row.scheduledAt),
+        });
+        if (conflict)
+          return res.status(409).json({ error: 'Teknisi sudah memiliki tiket pada jadwal tersebut.' });
+      }
+      setFields(row, { technicianId: target, status: 'confirmed' });
+      logActivity(row, req.user.id, 'confirmed', 'Teknisi menerima tugas.');
+      await row.save();
+      await notify(row.customerId, 'service.confirmed', 'Tiket servis telah dikonfirmasi teknisi.');
+      await audit(req.user.id, 'service.assigned', 'ServiceRequest', row.id);
+      res.json(row);
+    }
+  );
+  app.post(
+    '/api/services/:id/quotes',
+    requireAuth,
+    allow('technician_internal', 'technician_partner'),
+    async (req, res) => {
+      const row = await ServiceRequest.findById(req.params.id);
+      if (!row || String(row.technicianId) !== req.user.id)
+        return res.status(404).json({ error: 'Tiket teknisi tidak ditemukan.' });
+      if (!['confirmed', 'diagnosing', 'awaiting_approval', 'approved'].includes(row.status))
+        return res.status(409).json({ error: 'Tahap tiket belum mengizinkan penawaran.' });
+      const category = await ServiceCategory.findOne({ name: row.category });
+      const settings = await Config.findOne({ key: 'platform' });
+      const deviceTypeKey = String(row.device?.type || '')
+        .toLowerCase()
+        .includes('laptop')
+        ? 'laptop'
+        : 'phone';
+      const warrantyMinimumDays = Number(
+        category?.warrantyMinimumDays ?? settings?.value?.warrantyDefaults?.[deviceTypeKey] ?? 30
+      );
+      const b = z
+        .object({
+          diagnosis: z.string().min(5).max(1200),
+          diagnosisFee: money.default(0),
+          visitFee: money.default(0),
+          pickupFee: money.default(0),
+          items: z
+            .array(z.object({ description: z.string().min(2).max(180), amount: money }))
+            .min(1)
+            .max(20),
+          warrantyDays: z
+            .number()
+            .int()
+            .min(warrantyMinimumDays)
+            .max(3650)
+            .default(warrantyMinimumDays),
+          warrantyTerms: z
+            .string()
+            .max(1000)
+            .default(
+              'Garansi sesuai ketentuan servis; tidak mencakup kerusakan baru, benturan, atau cairan.'
+            ),
+        })
+        .parse(req.body);
+      const revision = (await ServiceQuote.countDocuments({ requestId: row.id })) + 1;
+      const total =
+        b.diagnosisFee + b.visitFee + b.pickupFee + b.items.reduce((n, x) => n + x.amount, 0);
+      const quote = await ServiceQuote.create({
+        requestId: row.id,
+        technicianId: req.user.id,
+        ...b,
+        total,
+        revision,
+        status: 'pending',
+        warrantySnapshot: { days: b.warrantyDays, terms: b.warrantyTerms },
+      });
+      setFields(row, {
+        quoteApproved: false,
+        quoteRevision: revision,
+        status: 'awaiting_approval',
+        currentQuoteId: quote.id,
+      });
+      logActivity(
+        row,
+        req.user.id,
+        'awaiting_approval',
+        `Penawaran revisi ${revision} menunggu persetujuan.`
+      );
+      await row.save();
+      await notify(
+        row.customerId,
+        'service.quote',
+        'Penawaran biaya servis menunggu persetujuan Anda.'
+      );
+      await audit(req.user.id, 'service.quote.created', 'ServiceQuote', quote.id);
+      res.status(201).json(quote);
+    }
+  );
+  app.post('/api/services/:id/quotes/:quoteId/decision', requireAuth, async (req, res) => {
+    const row = await ServiceRequest.findById(req.params.id),
+      quote = await ServiceQuote.findById(req.params.quoteId);
+    if (!row || !quote || String(row.customerId) !== req.user.id)
+      return res.status(404).json({ error: 'Penawaran tidak ditemukan.' });
+    if (
+      row.status !== 'awaiting_approval' ||
+      String(row.currentQuoteId) !== quote.id ||
+      quote.status !== 'pending'
+    )
+      return res.status(409).json({ error: 'Penawaran ini sudah tidak aktif.' });
+    const { decision } = z.object({ decision: z.enum(['approve', 'reject']) }).parse(req.body);
+    setFields(quote, {
+      status: decision === 'approve' ? 'approved' : 'rejected',
+      decidedAt: new Date(),
+      decisionBy: req.user.id,
+    });
+    await quote.save();
+    setFields(row, {
+      quoteApproved: decision === 'approve',
+      status: decision === 'approve' ? 'approved' : 'confirmed',
+      approvedQuoteId: decision === 'approve' ? quote.id : null,
+      ...(decision === 'approve' ? { warrantySnapshot: quote.warrantySnapshot } : {}),
+    });
+    logActivity(
+      row,
+      req.user.id,
+      decision === 'approve' ? 'approved' : 'confirmed',
+      decision === 'approve'
+        ? `Penawaran revisi ${quote.revision} disetujui.`
+        : `Penawaran revisi ${quote.revision} ditolak; teknisi dapat mengirim revisi.`
+    );
+    await row.save();
+    await audit(req.user.id, `service.quote.${decision}d`, 'ServiceQuote', quote.id);
+    await notify(
+      row.technicianId,
+      `service.quote.${decision}`,
+      decision === 'approve'
+        ? `Pelanggan menyetujui penawaran revisi ${quote.revision}.`
+        : `Pelanggan menolak penawaran revisi ${quote.revision}.`
+    );
+    res.json({ request: row, quote });
+  });
+  app.patch('/api/services/:id/status', requireAuth, async (req, res) => {
+    const row = await ServiceRequest.findById(req.params.id);
+    if (!row) return res.status(404).json({ error: 'Tiket tidak ditemukan.' });
+    if (!ownsService(req.user, row))
+      return res.status(403).json({ error: 'Tidak berhak mengubah tiket ini.' });
+    const { status, note = '' } = z
+      .object({
+        status: z.enum([...serviceSteps, 'cancelled', 'disputed']),
+        note: z.string().max(500).optional(),
+      })
+      .parse(req.body);
+    const admin = req.user.roles.some((r) => ['admin', 'super_admin'].includes(r));
+    const technician = ['technician_internal', 'technician_partner'].some((r) =>
+      req.user.roles.includes(r)
+    );
+    const customer = String(row.customerId) === req.user.id;
+    const assignedTechnician = technician && String(row.technicianId) === req.user.id;
+    const canAct =
+      status === 'cancelled'
+        ? customer || admin
+        : status === 'disputed'
+          ? customer || admin
+          : assignedTechnician || admin;
+    if (!canAct)
+      return res.status(403).json({ error: 'Peran tidak dapat melakukan perubahan ini.' });
+    if (status === 'cancelled' && !['requested', 'confirmed'].includes(row.status))
+      return res.status(409).json({ error: 'Tiket tidak dapat dibatalkan pada tahap ini.' });
+    if (status === 'disputed' && ['cancelled', 'disputed'].includes(row.status))
+      return res.status(409).json({ error: 'Tiket tidak dapat disengketakan pada tahap ini.' });
+    if (!['cancelled', 'disputed'].includes(status) && !canTransitionService(row.status, status))
+      return res
+        .status(409)
+        .json({ error: `Perubahan ${row.status} → ${status} tidak diperbolehkan.` });
+    if (
+      ['in_progress', 'quality_check', 'completed', 'delivered'].includes(status) &&
+      !canStartPaidRepair(row)
+    )
+      return res
+        .status(409)
+        .json({ error: 'Penawaran yang disetujui pelanggan diperlukan sebelum pengerjaan.' });
+    setFields(row, { status });
+    logActivity(row, req.user.id, status, note || `Status diperbarui menjadi ${status}.`);
+    await row.save();
+    await notify(row.customerId, 'service.status', `Status servis sekarang: ${status}.`);
+    if (status === 'delivered') {
+      const quote = await ServiceQuote.findById(row.approvedQuoteId);
+      const days = row.warrantySnapshot?.days ?? quote?.warrantyDays ?? 30;
+      if (days > 0)
+        await Warranty.updateOne(
+          { requestId: row.id },
+          {
+            $setOnInsert: {
+              requestId: row.id,
+              customerId: row.customerId,
+              technicianId: row.technicianId,
+              quoteId: row.approvedQuoteId,
+              issuedAt: new Date(),
+              expiresAt: new Date(Date.now() + days * 86400000),
+              daysSnapshot: days,
+              termsSnapshot: row.warrantySnapshot?.terms || quote?.warrantyTerms,
+            },
+          },
+          { upsert: true }
+        );
+    }
+    if (status === 'disputed') {
+      await Dispute.create({
+        contextType: 'service',
+        contextId: row.id,
+        openedBy: req.user.id,
+        status: 'open',
+        description: note,
+      });
+      await notifyAdmins('dispute.opened', 'Sengketa servis baru perlu ditinjau admin.');
+    }
+    await audit(req.user.id, `service.status.${status}`, 'ServiceRequest', row.id);
+    res.json(row);
+  });
+  app.post('/api/services/:id/warranty-claims', requireAuth, async (req, res) => {
+    const w = await Warranty.findOne({ requestId: req.params.id, customerId: req.user.id });
+    if (!w) return res.status(404).json({ error: 'Garansi tidak ditemukan.' });
+    const body = z.object({ description: z.string().min(10).max(1200) }).parse(req.body);
+    if (new Date() > w.expiresAt)
+      return res.status(409).json({ error: 'Masa garansi telah berakhir.' });
+    const claim = await WarrantyClaim.create({
+      requestId: req.params.id,
+      warrantyId: w.id,
+      customerId: req.user.id,
+      technicianId: w.technicianId,
+      ...body,
+      status: 'open',
+    });
+    await notify(w.technicianId, 'warranty.claim', 'Klaim garansi baru perlu ditinjau.');
+    await audit(req.user.id, 'warranty.claim.created', 'WarrantyClaim', claim.id);
+    res.status(201).json(claim);
+  });
+  app.patch('/api/warranty-claims/:id', requireAuth, async (req, res) => {
+    const claim = await WarrantyClaim.findById(req.params.id);
+    if (!claim) return res.status(404).json({ error: 'Klaim tidak ditemukan.' });
+    const admin = req.user.roles.some((r) => ['admin', 'super_admin'].includes(r));
+    if (!admin && String(claim.technicianId) !== req.user.id)
+      return res.status(403).json({ error: 'Tidak berhak menangani klaim ini.' });
+    const b = z
+      .object({
+        decision: z.enum(['investigating', 'approved', 'rejected']),
+        reason: z.string().min(5).max(1000),
+      })
+      .parse(req.body);
+    if (!['open', 'investigating'].includes(claim.status))
+      return res.status(409).json({ error: 'Klaim sudah ditangani.' });
+    setFields(claim, {
+      status: b.decision,
+      decisionReason: b.reason,
+      reviewedBy: req.user.id,
+      reviewedAt: new Date(),
+    });
+    await claim.save();
+    await notify(
+      claim.customerId,
+      'warranty.claim.updated',
+      `Klaim garansi: ${claim.status}. ${b.reason}`
+    );
+    await audit(req.user.id, `warranty.claim.${b.decision}`, 'WarrantyClaim', claim.id);
+    res.json(claim);
+  });
 }

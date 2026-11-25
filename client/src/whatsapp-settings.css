@@ -1,0 +1,137 @@
+.whatsapp-settings {
+  margin-top: 14px;
+  border: 1px solid #eadfd9;
+  border-radius: 14px;
+  background: #fffdfa;
+  color: #403a37;
+  overflow: hidden;
+}
+.whatsapp-settings summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  list-style: none;
+  cursor: pointer;
+}
+.whatsapp-settings summary::-webkit-details-marker {
+  display: none;
+}
+.whatsapp-settings-icon {
+  width: 34px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 11px;
+  background: #e9f3e9;
+  color: #477c51;
+}
+.whatsapp-settings summary b,
+.whatsapp-settings summary small {
+  display: block;
+}
+.whatsapp-settings summary b {
+  font-size: 12px;
+  font-weight: 750;
+}
+.whatsapp-settings summary small {
+  margin-top: 3px;
+  color: #83766f;
+  font-size: 10px;
+}
+.whatsapp-config-pill {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  padding: 5px 8px;
+  border-radius: 999px;
+  background: #f3eee9;
+  color: #877b74;
+  font-size: 9px;
+  font-weight: 700;
+}
+.whatsapp-config-pill i {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #b7aaa2;
+}
+.whatsapp-config-pill.ready {
+  background: #eaf4e9;
+  color: #47734c;
+}
+.whatsapp-config-pill.ready i {
+  background: #69a66c;
+}
+.whatsapp-settings-body {
+  display: grid;
+  gap: 9px;
+  padding: 12px 14px 14px;
+  border-top: 1px solid #f0e8e3;
+}
+.whatsapp-phone-label {
+  font-size: 11px;
+  font-weight: 700;
+}
+.whatsapp-settings-body > input {
+  height: 38px;
+  padding: 0 11px;
+  border: 1px solid #e8ddd7;
+  border-radius: 9px;
+  background: #fff;
+  color: #3a3431;
+  font: inherit;
+  font-size: 12px;
+  outline: none;
+}
+.whatsapp-settings-body > input:focus {
+  border-color: #6b9871;
+  box-shadow: 0 0 0 3px #6b98711a;
+}
+.whatsapp-consent {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  color: #655b56;
+  font-size: 10px;
+  line-height: 1.5;
+  cursor: pointer;
+}
+.whatsapp-consent input {
+  margin: 2px 0 0;
+  accent-color: #4e8056;
+}
+.whatsapp-settings-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  color: #877b74;
+  font-size: 10px;
+  line-height: 1.45;
+}
+.whatsapp-settings-note svg {
+  flex: none;
+  color: #718871;
+}
+.whatsapp-save {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 36px;
+  border: 0;
+  border-radius: 9px;
+  background: #506e55;
+  color: #fff;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.whatsapp-save:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}

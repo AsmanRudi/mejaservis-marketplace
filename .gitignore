@@ -13,3 +13,7 @@ server/.env
 MONITOR_PROGRESS.md
 PRD.md
 *.log
+MONITOR_PROGRESS.md
+client/.env.example
+output/
+docs/

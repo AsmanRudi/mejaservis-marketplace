@@ -1,6 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { canStartPaidRepair, canTransitionService, hasAnyRole, isValidServiceImage } from '../src/domain/shared.js';
+import {
+  canAssignTechnician,
+  canStartPaidRepair,
+  canTransitionService,
+  hasAnyRole,
+  isValidServiceImage,
+  scheduleConflictFilter,
+  schedulingWindowMs,
+} from '../src/domain/shared.js';
 
 test('authorization accepts any granted role and rejects missing roles', () => {
   assert.equal(hasAnyRole(['customer', 'seller'], ['seller', 'admin']), true);
@@ -21,6 +29,21 @@ test('paid work requires approval of a current quote', () => {
   assert.equal(canStartPaidRepair({ quoteApproved: false, approvedQuoteId: 'quote-1' }), false);
   assert.equal(canStartPaidRepair({ quoteApproved: true, approvedQuoteId: null }), false);
   assert.equal(canStartPaidRepair({ quoteApproved: true, approvedQuoteId: 'quote-1' }), true);
+});
+
+test('technicians may only accept assignments for themselves while admins may assign another technician', () => {
+  assert.equal(canAssignTechnician({ actorId: 'tech-1', targetId: 'tech-1' }), true);
+  assert.equal(canAssignTechnician({ actorId: 'tech-1', targetId: 'tech-2' }), false);
+  assert.equal(canAssignTechnician({ actorId: 'admin-1', targetId: 'tech-2', isAdmin: true }), true);
+});
+
+test('scheduled technician slots reserve a 90-minute window around the selected time', () => {
+  const center = new Date('2026-11-30T10:00:00.000Z');
+  const range = scheduleConflictFilter(center);
+  assert.equal(range.$or[0].scheduledAt.$gte.toISOString(), new Date(center.getTime() - schedulingWindowMs).toISOString());
+  assert.equal(range.$or[0].scheduledAt.$lte.toISOString(), new Date(center.getTime() + schedulingWindowMs).toISOString());
+  assert.equal(range.$or[1].scheduledAt.$gte, new Date(center.getTime() - schedulingWindowMs).toISOString());
+  assert.equal(scheduleConflictFilter('invalid'), null);
 });
 
 test('service image validation checks supported MIME signatures and size', () => {
