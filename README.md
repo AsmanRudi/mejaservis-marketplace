@@ -1,89 +1,22 @@
+<!-- MejaServis README -->
+
 <p align="center">
-  <img src="client/public/mejaservis-mark.svg" alt="Logo MejaServis" width="88" height="88" />
+  <img src="client/public/mejaservis-mark.svg" alt="Logo MejaServis" width="76" height="76" />
 </p>
 
 <h1 align="center">MejaServis</h1>
 
-<p align="center">
-  <strong>Servis selesai. Perangkat kembali. Tenang dari awal.</strong><br />
-  Marketplace servis HP dan laptop yang menghubungkan pelanggan, teknisi, seller, dan bisnis di Padang.
-</p>
+<p align="center">Platform demo untuk alur servis HP/laptop dan marketplace di Padang.</p>
 
-<p align="center">
-  <img src="https://img.shields.io/badge/Status-Demo%20V1.0-F05B45?style=flat-square" alt="Status Demo V1.0" />
-  <img src="https://img.shields.io/badge/Frontend-React%20%2B%20Vite-61DAFB?style=flat-square&logo=react&logoColor=20232A" alt="React dan Vite" />
-  <img src="https://img.shields.io/badge/Backend-Node.js%20%2B%20Express-43853D?style=flat-square&logo=nodedotjs&logoColor=white" alt="Node.js dan Express" />
-  <img src="https://img.shields.io/badge/Database-MongoDB-47A248?style=flat-square&logo=mongodb&logoColor=white" alt="MongoDB" />
-</p>
+## 1. Masalah yang diselesaikan
 
-<p align="center">
-  <a href="#tentang-mejaservis">Tentang</a> ·
-  <a href="#fitur-utama">Fitur</a> ·
-  <a href="#menjalankan-di-lokal">Mulai</a> ·
-  <a href="#akun-demo">Akun demo</a> ·
-  <a href="#batasan-demo">Batasan</a>
-</p>
+Pemesanan servis, komunikasi biaya, pelacakan perbaikan, garansi, dan penjualan perangkat sering berjalan di saluran terpisah. MejaServis menyatukan alur pelanggan, teknisi, seller, dan bisnis: pelanggan membuat permintaan, teknisi mengirim estimasi untuk disetujui, lalu proses servis dapat dipantau sampai selesai.
 
----
+## 2. Cara menjalankan
 
-## Tentang MejaServis
+**Prasyarat:** Node.js 22.23.5, npm 10+, MongoDB 6+ dengan replica set, dan PowerShell.
 
-MejaServis adalah demonstrasi platform marketplace dengan **layanan servis sebagai fokus utama**, didukung toko multi-seller untuk perangkat dan aksesori. Pengguna dapat mengikuti proses servis dari booking hingga garansi, sementara bisnis dapat mengelola banyak perangkat dalam satu akun.
-
-> **Wilayah demo:** Padang, Sumatera Barat · **Rilis:** Full Feature Demo V1.0 · **Status:** berjalan lokal; staging belum diterbitkan.
-
-## Fitur utama
-
-| Area | Yang tersedia |
-|---|---|
-| 🔐 Akun & akses | Registrasi, login, logout, reset sandi demo, multi-role, dan pemeriksaan izin di backend. |
-| 🛠️ Servis perangkat | Booking HP/laptop, pilihan walk-in/kunjungan/antar-jemput, jadwal, media, dan tracking status. |
-| 🧠 Diagnosis awal | Indikasi diagnosis demo tersimpan di tiket; diagnosis akhir tetap dilakukan teknisi. |
-| 💬 Penawaran biaya | Rincian quotation, revisi, persetujuan pelanggan, dan penguncian pengerjaan sebelum quotation disetujui. |
-| 🧰 Teknisi | Pencocokan teknisi terverifikasi berdasarkan keahlian, area, metode, dan ketersediaan. |
-| 🛍️ Marketplace | Katalog, kondisi barang bekas, stok, keranjang, checkout, ulasan, retur, dan komplain. |
-| 🚚 Pengiriman | Pengiriman manual oleh seller atau opsi logistik otomatis simulasi dengan tracking. |
-| 💳 Pembayaran | Payment sandbox, webhook idempoten, ledger, refund, dan payout simulasi. Tidak ada dana nyata yang dipindahkan. |
-| 🏢 Bisnis | Anggota, inventaris, permintaan servis massal, dan laporan biaya. |
-| 🛡️ Operasional | Chat, notifikasi, garansi digital, klaim, sengketa, moderasi, dan audit log. |
-
-## Teknologi
-
-| Bagian | Teknologi |
-|---|---|
-| Frontend | React 18, Vite, CSS responsif, Lucide Icons |
-| Backend | Node.js, Express, REST API, Socket.IO |
-| Database | MongoDB, Mongoose; replica set untuk transaksi |
-| Validasi | Zod |
-| Keamanan dasar | bcrypt, JWT, Helmet, rate limit, RBAC server-side |
-
-## Menjalankan di lokal
-
-### Prasyarat
-
-- Node.js **22.23.5** (atau Node.js 20+)
-- npm 10+
-- MongoDB 6+ yang berjalan sebagai replica set
-- PowerShell di Windows
-
-### 1. Jalankan MongoDB replica set
-
-Buka PowerShell pertama dari folder proyek dan biarkan terminal ini berjalan:
-
-```powershell
-New-Item -ItemType Directory -Force .local-mongo
-mongod --replSet techcare-dev --port 27018 --dbpath .local-mongo --bind_ip 127.0.0.1
-```
-
-Inisialisasi replica set satu kali dari PowerShell kedua:
-
-```powershell
-mongosh "mongodb://127.0.0.1:27018/admin" --eval "rs.initiate({_id:'techcare-dev',members:[{_id:0,host:'127.0.0.1:27018'}]})"
-```
-
-### 2. Siapkan konfigurasi dan dependency
-
-Jalankan dari folder proyek:
+1. Dari folder proyek, pasang dependency dan salin konfigurasi lokal:
 
 ```powershell
 nvm use 22.23.5
@@ -93,97 +26,69 @@ npm --prefix server install
 Copy-Item server/.env.example server/.env
 ```
 
-Isi `server/.env` dengan secret lokal acak untuk `JWT_SECRET` dan `PAYMENT_WEBHOOK_SECRET` (masing-masing minimal 32 karakter). Untuk lokal, `MONGO_URI` contoh sudah mengarah ke replica set port 27018. File `server/.env` tidak di-commit.
+2. Ubah `JWT_SECRET` dan `PAYMENT_WEBHOOK_SECRET` di `server/.env` menjadi secret acak minimal 32 karakter. URI MongoDB lokal bawaan memakai port `27018` dan replica set `techcare-dev`.
 
-`SUPER_ADMIN_EMAIL` opsional untuk development. Produksi memakai perintah bootstrap khusus agar email admin tidak dapat direbut melalui pendaftaran publik; panduannya ada di [docs/DEPLOY_VERCEL.md](docs/DEPLOY_VERCEL.md). Untuk menguji reset sandi lokal, aktifkan `PASSWORD_RESET_DEMO=true`; token akan dicetak di terminal server.
+3. Di PowerShell terpisah, jalankan MongoDB:
 
-Chat bantuan MejaServis berjalan dalam **Mode demo** tanpa provider AI, dengan analisis aturan dasar untuk keluhan umum. Untuk jawaban AI, atur `OPENAI_API_KEY` di `server/.env`; opsional, pilih model melalui `OPENAI_MODEL` (default `gpt-6-luna`). Kunci hanya disimpan di server. Pesan chat tidak disimpan ke database; saat AI aktif, riwayat percakapan terakhir dikirim ke OpenAI untuk membuat jawaban. Hindari mengirim PIN, kata sandi, OTP, IMEI, atau data pribadi.
+```powershell
+New-Item -ItemType Directory -Force .local-mongo
+mongod --replSet techcare-dev --port 27018 --dbpath .local-mongo --bind_ip 127.0.0.1
+```
 
-Notifikasi WhatsApp opsional memakai WhatsApp Business Cloud API. Atur `WHATSAPP_ACCESS_TOKEN`, `WHATSAPP_PHONE_NUMBER_ID`, dan nama template Utility yang sudah disetujui Meta (`WHATSAPP_TEMPLATE_NAME`, bahasa `WHATSAPP_TEMPLATE_LANGUAGE`). Template harus memiliki body seperti `MejaServis: {{1}}`. Untuk menerima status pengiriman, daftarkan callback `https://<domain-api>/api/webhooks/whatsapp` di Meta dan atur `WHATSAPP_APP_SECRET` serta `WHATSAPP_WEBHOOK_VERIFY_TOKEN`. Simpan semua nilai rahasia hanya di `server/.env`; sesuaikan versi Graph API melalui `WHATSAPP_GRAPH_API_VERSION`.
+Inisialisasi replica set satu kali di terminal lain:
 
-Setiap pengguna mengatur nomor dan persetujuan pesan WhatsApp sendiri di bagian **Ruang saya → Notifikasi WhatsApp**. Nomor dinormalisasi untuk format internasional Indonesia; pindah nomor akan mencabut persetujuan sebelumnya. Tanpa persetujuan, nomor valid, kredensial API, dan template aktif, notifikasi tetap muncul di aplikasi tetapi WhatsApp tidak dikirim. Status penerimaan provider tidak selalu berarti pesan sudah sampai; status akhir dilaporkan melalui webhook.
+```powershell
+mongosh "mongodb://127.0.0.1:27018/admin" --eval "rs.initiate({_id:'techcare-dev',members:[{_id:0,host:'127.0.0.1:27018'}]})"
+```
 
-### 3. Jalankan aplikasi
+4. Jalankan web dan API:
 
 ```powershell
 npm run dev
 ```
 
-| Layanan | Alamat |
-|---|---|
-| Web | <http://localhost:5173> |
-| API health | <http://localhost:4000/api/health> |
+Web tersedia di <http://localhost:5173>, API di <http://localhost:4000>. Jika `mongod` tidak dikenali, instal MongoDB Community Server dan tambahkan folder `bin` ke PATH, atau atur `MONGO_URI` ke database yang dapat diakses.
 
-Seed demo dibuat idempoten saat API mulai. Jika ingin menjalankan seed manual:
+## 3. Contoh output
 
-```powershell
-npm run seed
+Cek API di <http://localhost:4000/api/health>. Pada mode lokal, responsnya berbentuk:
+
+```json
+{
+  "ok": true,
+  "service": "MejaServis Padang API",
+  "mode": "demo",
+  "database": "MongoDB",
+  "adapters": [
+    "AI chat optional",
+    "payment sandbox",
+    "shipping mock",
+    "notifications mock"
+  ]
+}
 ```
 
-## Akun demo
+Contoh alur servis: pelanggan membuat permintaan → teknisi mengirim estimasi → pelanggan menyetujui → teknisi memperbarui status → garansi tercatat setelah servis selesai.
 
-Semua akun di bawah memakai kata sandi **`demo1234`**. Gunakan hanya untuk demo lokal.
+## 4. Keputusan teknis
 
-| Peran | Email |
-|---|---|
-| Customer | `customer@techcare.test` |
-| Teknisi mitra | `technician@techcare.test` |
-| Teknisi internal | `internal@techcare.test` |
-| Seller | `seller@techcare.test` |
-| Bisnis | `business@techcare.test` |
-| Admin | `admin@techcare.test` |
-| Super Admin | `superadmin@techcare.test` |
+- **Frontend:** React 18 dan Vite; antarmuka memakai CSS proyek.
+- **Backend:** Node.js, Express REST API, dan Socket.IO untuk realtime lokal.
+- **Data:** MongoDB dengan Mongoose; transaksi membutuhkan replica set.
+- **Akses dan validasi:** JWT, pemeriksaan role di server, Zod, Helmet, dan pembatasan laju login.
+- **Integrasi eksternal:** adapter AI, pembayaran, pengiriman, dan notifikasi memisahkan layanan live dari mode demo/simulasi.
 
-## Alur demo yang disarankan
+## 5. Batasan
 
-1. Masuk sebagai customer, buat tiket servis dan tinjau indikasi awal.
-2. Masuk sebagai teknisi, terima tiket, lalu kirim quotation terperinci.
-3. Kembali sebagai customer untuk menyetujui quotation; setelah itu teknisi dapat memproses servis hingga garansi digital terbit.
-4. Masuk sebagai seller untuk mengelola produk dan pengiriman; checkout serta pembayaran memakai simulasi.
-5. Coba akun bisnis untuk menambahkan perangkat dan membuat permintaan servis massal.
-6. Masuk sebagai admin untuk meninjau verifikasi, sengketa, transaksi, kategori, dan audit.
+- Versi ini ditujukan untuk demo dan pilot terbatas; belum dinyatakan siap produksi organisasi.
+- Pembayaran, refund, payout, dan pengiriman otomatis masih sandbox/mock; tidak memindahkan dana atau membuat resi kurir sungguhan.
+- Chat AI dan WhatsApp membutuhkan kredensial/provider; WhatsApp juga memerlukan opt-in, template Meta yang disetujui, dan webhook.
+- Email/reset sandi eksternal belum tersambung. Foto servis disimpan pada tiket dengan batas tiga gambar, maksimal 200 KB per gambar.
+- Staging belum diterbitkan karena URI MongoDB Atlas produksi belum tersedia. Socket.IO realtime lokal tidak bertahan di Vercel Functions; produksi memerlukan layanan realtime terpisah.
+- Jangan gunakan akun demo atau database lokal untuk data produksi. Sebelum rilis, siapkan backup, observability, kebijakan privasi, dan uji keamanan.
 
-## Pemeriksaan
+## 6. Tiga issue berikutnya yang masuk akal
 
-```powershell
-npm test
-npm run build
-```
-
-Unit test mencakup aturan role, transisi status servis, syarat persetujuan quotation, dan validasi media.
-
-## Struktur proyek
-
-```text
-.
-├── client/                 # React + Vite
-│   ├── public/              # Logo MejaServis
-│   └── src/                 # UI, halaman, dan styling
-├── server/                 # Express + MongoDB
-│   ├── src/domain/           # Route domain auth, servis, marketplace, bisnis, admin
-│   └── test/                 # Unit test kebijakan
-├── PRD.md                   # Spesifikasi produk
-└── MONITOR_PROGRESS.md      # Checklist implementasi dan bukti uji
-```
-
-## Batasan demo
-
-- Chat asisten memakai analisis aturan dasar dalam Mode demo; jawaban AI aktif hanya setelah provider dikonfigurasi. WhatsApp memerlukan akun Cloud API, template Meta yang disetujui, konfigurasi server, dan opt-in pengguna; integrasi live tidak aktif di demo tanpa konfigurasi tersebut.
-- Pembayaran, payout, notifikasi email, dan integrasi logistik memakai adapter simulasi.
-- Pembayaran, refund, serta payout demo tidak memindahkan dana nyata.
-- Reset sandi menggunakan adapter email demo; email/SMS eksternal belum terhubung.
-- Foto servis disimpan di dokumen tiket dengan batas maksimal tiga gambar, 200 KB per gambar.
-- Data demo dan akun bersama bukan untuk produksi. Sebelum peluncuran, siapkan kebijakan privasi, penyimpanan media, provider resmi, backup, observability, dan audit keamanan.
-- Panduan menyiapkan dua proyek Vercel (frontend dan API) tersedia di [docs/DEPLOY_VERCEL.md](docs/DEPLOY_VERCEL.md). Deployment menunggu URI MongoDB Atlas produksi.
-
-## Dokumentasi proyek
-
-- [PRD platform](PRD.md)
-- [Monitor progres dan bukti pengujian](MONITOR_PROGRESS.md)
-
----
-
-<p align="center">
-  © 2026 MejaServis Padang · Dibuat dengan perhatian.<br />
-  Programer: <strong>Rudi Asman Salim</strong>
-</p>
+1. **Deploy staging dan smoke test** — siapkan Atlas dan environment Vercel, lalu verifikasi frontend, API, login, dan alur servis. *(T-004)*
+2. **Uji WhatsApp end-to-end** — lengkapi kredensial Meta, template yang disetujui, webhook, status kirim, dan uji kirim nyata. *(T-064)*
+3. **Pilih integrasi pembayaran dan logistik produksi** — ganti sandbox/mock setelah provider dipilih, lalu uji webhook, settlement, tracking, dan alur gagal sebelum rilis lebih luas.
