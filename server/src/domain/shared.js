@@ -47,6 +47,35 @@ const serviceTransitions = {
   quality_check: ['completed'],
   completed: ['delivered'],
 };
+// Akun demo (kata sandi publik, termasuk super admin) hanya untuk database di komputer sendiri.
+export const isDemo = (env = process.env) =>
+  env.NODE_ENV !== 'production' &&
+  /^mongodb:\/\/(127\.0\.0\.1|localhost|\[::1\])[:/]/.test(env.MONGO_URI || '');
+export const statusLabels = {
+  requested: 'Permintaan baru',
+  confirmed: 'Terkonfirmasi',
+  diagnosing: 'Diagnosis',
+  awaiting_approval: 'Menunggu persetujuan',
+  approved: 'Disetujui',
+  in_progress: 'Sedang diperbaiki',
+  quality_check: 'Pemeriksaan kualitas',
+  completed: 'Selesai diperbaiki',
+  delivered: 'Sudah diserahkan',
+  cancelled: 'Dibatalkan',
+  disputed: 'Dalam sengketa',
+};
+export const shipmentLabels = {
+  awaiting_seller: 'Menunggu seller',
+  picked_up: 'Dijemput kurir',
+  in_transit: 'Dalam perjalanan',
+  delivered: 'Tiba',
+  exception: 'Ada kendala',
+};
+export const decisionLabels = {
+  approved: 'disetujui',
+  rejected: 'ditolak',
+  investigating: 'sedang diselidiki',
+};
 export const hasAnyRole = (userRoles = [], allowedRoles = []) =>
   userRoles.some((role) => allowedRoles.includes(role));
 export const canTransitionService = (from, to) => Boolean(serviceTransitions[from]?.includes(to));
@@ -76,14 +105,27 @@ export const safe = (user) => ({
   phone: user.phone,
   whatsappNotifications: user.whatsappNotifications === true,
 });
-export const serviceRow = async (row) => ({
-  ...row.toObject(),
-  customer: await Account.findById(row.customerId).select('name email'),
-  technician: row.technicianId ? await Account.findById(row.technicianId).select('name') : null,
-});
+export async function accountsById(ids, fields) {
+  const rows = await Account.find({ _id: { $in: ids.filter(Boolean) } }).select(fields).lean();
+  return new Map(rows.map((row) => [String(row._id), row]));
+}
+export async function serviceRows(rows) {
+  const [customers, technicians] = await Promise.all([
+    accountsById(rows.map((row) => row.customerId), 'name email'),
+    accountsById(rows.map((row) => row.technicianId), 'name'),
+  ]);
+  return rows.map((row) => ({
+    ...row.toObject(),
+    customer: customers.get(String(row.customerId)) || null,
+    technician: technicians.get(String(row.technicianId)) || null,
+  }));
+}
 export const money = z.number().finite().min(0).max(1000000000);
 export function setFields(document, values) {
   document.set(values);
+  // Properti di luar skema pada dokumen hasil query tidak ikut diperbarui oleh set().
+  for (const key of Object.keys(values))
+    if (!document.schema.path(key)) document[key] = document.get(key);
   return document;
 }
 export async function settleSandboxPayment({ orderId, paymentId, userId, eventId }) {
@@ -289,16 +331,22 @@ export const shippingAdapter = {
     };
   },
 };
-export async function createSandboxPayment(order, method) {
-  return Payment.create({
-    orderId: order.id,
-    userId: order.userId,
-    amount: order.total,
-    currency: 'IDR',
-    provider: 'sandbox',
-    method,
-    status: 'pending',
-    simulation: true,
-    idempotencyKey: `sandbox-${order.id}`,
-  });
+export async function createSandboxPayment(order, method, session) {
+  const [payment] = await Payment.create(
+    [
+      {
+        orderId: order.id,
+        userId: order.userId,
+        amount: order.total,
+        currency: 'IDR',
+        provider: 'sandbox',
+        method,
+        status: 'pending',
+        simulation: true,
+        idempotencyKey: `sandbox-${order.id}`,
+      },
+    ],
+    { session }
+  );
+  return payment;
 }

@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { io } from 'socket.io-client';
 import {
-  ArrowDown,
   ArrowDownLeft,
   ArrowLeft,
   ArrowRight,
@@ -84,6 +83,8 @@ const statuses = {
   pending: 'Menunggu pembayaran',
   paid: 'Dibayar',
   processing: 'Diproses',
+  awaiting_payment: 'Menunggu pembayaran',
+  refunded: 'Dana dikembalikan',
   shipped: 'Dikirim',
   label_created: 'Label dibuat',
   awaiting_seller: 'Menunggu seller',
@@ -91,6 +92,11 @@ const statuses = {
   in_transit: 'Dalam perjalanan',
   exception: 'Ada kendala',
   delivered_order: 'Tiba',
+};
+const paymentLabels = {
+  pending: 'Menunggu pembayaran',
+  paid: 'Lunas (simulasi)',
+  refunded: 'Dana dikembalikan',
 };
 const whatsappStatuses = {
   pending: 'Menunggu dikirim',
@@ -115,6 +121,23 @@ const demoAccounts = import.meta.env.DEV
     ]
   : [];
 
+const pages = [
+  'home',
+  'services',
+  'marketplace',
+  'cart',
+  'dashboard',
+  'orders',
+  'products',
+  'notifications',
+  'devices',
+  'admin',
+  'warranty',
+];
+function pageFromHash() {
+  const page = window.location.hash.slice(1);
+  return pages.includes(page) ? page : 'home';
+}
 function readSession() {
   try {
     return JSON.parse(localStorage.getItem('techcare-session') || 'null');
@@ -135,8 +158,7 @@ function BrandLockup() {
 
 function App() {
   const [session, setSession] = useState(readSession);
-  const [activePage, setActivePage] = useState('home');
-  const [previousPage, setPreviousPage] = useState('home');
+  const [activePage, setActivePage] = useState(pageFromHash);
   const [products, setProducts] = useState([]);
   const [services, setServices] = useState([]);
   const [orders, setOrders] = useState([]);
@@ -171,6 +193,7 @@ function App() {
         body: options.body ? JSON.stringify(options.body) : undefined,
       });
       const data = response.status === 204 ? null : await response.json().catch(() => ({}));
+      if (response.status === 401 && session?.token) updateSession(null);
       if (!response.ok) throw new Error(data?.error || `Permintaan gagal (${response.status}).`);
       return data;
     },
@@ -179,14 +202,12 @@ function App() {
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const [p, c, t] = await Promise.all([
-        fetch(`${API}/products`, { cache: 'no-store' }).then((r) => r.json()),
-        fetch(`${API}/services/categories`, { cache: 'no-store' }).then((r) => r.json()),
-        fetch(`${API}/services/technicians`, { cache: 'no-store' }).then((r) => r.json()),
-      ]);
-      setProducts(Array.isArray(p) ? p : []);
-      setCategories(Array.isArray(c) ? c : []);
-      setTechnicians(Array.isArray(t) ? t : []);
+      const [p, c, t] = await Promise.all(
+        ['/products', '/services/categories', '/services/technicians'].map((path) => apiCall(path))
+      );
+      setProducts(p);
+      setCategories(c);
+      setTechnicians(t);
       setApiUp(true);
       if (session?.token) {
         const [s, o, cr, n] = await Promise.all([
@@ -198,17 +219,11 @@ function App() {
         setServices(Array.isArray(s) ? s : []);
         setOrders(Array.isArray(o) ? o : []);
         setNotifications(Array.isArray(n) ? n : []);
-        const ps = await Promise.all(
-          (Array.isArray(cr) ? cr : []).map(async (row) => ({
-            ...row,
-            product:
-              products.find?.((p0) => p0._id === row.productId) ||
-              (await fetch(`${API}/products`, { cache: 'no-store' })
-                .then((r) => r.json())
-                .then((list) => list.find((p0) => p0._id === row.productId))),
-          }))
+        setCart(
+          cr
+            .map((row) => ({ ...row, product: p.find((item) => item._id === row.productId) }))
+            .filter((row) => row.product)
         );
-        setCart(ps.filter((x) => x.product));
       }
     } catch {
       setApiUp(false);
@@ -236,8 +251,21 @@ function App() {
     const timer = setTimeout(() => setToast(''), 2800);
     return () => clearTimeout(timer);
   }, [toast]);
+  useEffect(() => {
+    const onBack = () => {
+      setModal(null);
+      setActivePage(pageFromHash());
+    };
+    window.addEventListener('popstate', onBack);
+    return () => window.removeEventListener('popstate', onBack);
+  }, []);
+  useEffect(() => {
+    if (activePage !== 'notifications' || !notifications.some((n) => !n.read)) return;
+    apiCall('/notifications/read', { method: 'POST' }).catch(() => {});
+    return () => setNotifications((old) => old.map((n) => ({ ...n, read: true })));
+  }, [activePage, apiCall, notifications.length]);
   const go = (page) => {
-    setPreviousPage(activePage);
+    if (page !== activePage) window.history.pushState(null, '', `#${page}`);
     setActivePage(page);
     window.scrollTo(0, 0);
   };
@@ -456,8 +484,10 @@ function App() {
       </header>
       {!apiUp && (
         <div className="connection-note">
-          <CircleHelp size={16} /> API belum terhubung. Jalankan server MongoDB dan `npm run dev`
-          untuk memakai alur interaktif.
+          <CircleHelp size={16} />{' '}
+          {import.meta.env.DEV
+            ? 'API belum terhubung. Jalankan server MongoDB dan `npm run dev` untuk memakai alur interaktif.'
+            : 'Layanan sedang tidak dapat dihubungi. Periksa koneksi Anda atau coba beberapa saat lagi.'}
         </div>
       )}
       <main>
@@ -525,6 +555,7 @@ function App() {
             onNavigate={(page) => go(page)}
             onModal={setModal}
             onRefresh={refresh}
+            onUser={(updatedUser) => updateSession({ ...session, user: updatedUser })}
             onRole={async (activeRole) => {
               try {
                 const r = await apiCall('/auth/profile', { method: 'PATCH', body: { activeRole } });
@@ -659,7 +690,7 @@ function App() {
             />
           ) : modal.type === 'order-detail' ? (
             <OrderDetail
-              order={modal.order}
+              order={orders.find((o) => o._id === modal.order._id) || modal.order}
               apiCall={apiCall}
               refresh={refresh}
               user={user}
@@ -700,6 +731,16 @@ function App() {
               >
                 Ruang saya
               </button>
+              {user && (
+                <button
+                  onClick={() => {
+                    setModal(null);
+                    logout();
+                  }}
+                >
+                  Keluar dari akun
+                </button>
+              )}
             </div>
           ) : (
             <PrefillModal device={modal.device} onClose={() => setModal(null)} />
@@ -707,7 +748,7 @@ function App() {
         </Modal>
       )}
       {toast && (
-        <div className="toast">
+        <div className="toast" role="status">
           <span className="toast-check">
             <Check size={14} />
           </span>
@@ -1415,7 +1456,7 @@ function AuthModal({ mode, email, onMode, onSubmit, onDemo }) {
               {mode === 'register' ? 'Masuk' : 'Buat akun'}
             </button>
           </div>
-          {mode === 'login' && (
+          {mode === 'login' && demoAccounts.length > 0 && (
             <>
               <div className="demo-divider">
                 <span /> ATAU COBA AKUN DEMO <span />
@@ -2238,8 +2279,6 @@ function CartPage({ cart, onRemove, onCheckout, onShop }) {
 function CheckoutModal({ cart, apiCall, onClose, onDone }) {
   const [address, setAddress] = useState(''),
     [shippingChoice, setChoice] = useState('automatic'),
-    [manualCourier, setCourier] = useState('JNE REG'),
-    [manualShippingCost, setCost] = useState(18000),
     [paymentMethod, setPayment] = useState('sandbox_transfer'),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
@@ -2248,18 +2287,23 @@ function CheckoutModal({ cart, apiCall, onClose, onDone }) {
   useEffect(() => {
     if (shippingChoice !== 'automatic' || address.length < 5) return;
     let cancelled = false;
-    fetch(`${API}/shipping/quote`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ productIds: cart.map((i) => i.product._id), address }),
-    })
-      .then((r) => (r.ok ? r.json() : null))
-      .then((x) => !cancelled && setPreview(x))
-      .catch(() => {});
+    const timer = setTimeout(
+      () =>
+        apiCall('/shipping/quote', {
+          method: 'POST',
+          body: { productIds: cart.map((i) => i.product._id), address },
+        })
+          .then((x) => !cancelled && setPreview(x))
+          .catch(() => {}),
+      400
+    );
     return () => {
       cancelled = true;
+      clearTimeout(timer);
     };
-  }, [shippingChoice, address, cart]);
+  }, [shippingChoice, address, cart, apiCall]);
+  const shippingCost =
+    shippingChoice === 'manual' ? cart[0]?.product?.manualShippingCost : preview?.cost;
   async function submit(e) {
     e.preventDefault();
     setBusy(true);
@@ -2267,7 +2311,7 @@ function CheckoutModal({ cart, apiCall, onClose, onDone }) {
     try {
       await apiCall('/checkout', {
         method: 'POST',
-        body: { address, shippingChoice, manualCourier, manualShippingCost, paymentMethod },
+        body: { address, shippingChoice, paymentMethod },
       });
       onDone();
     } catch (e2) {
@@ -2300,7 +2344,7 @@ function CheckoutModal({ cart, apiCall, onClose, onDone }) {
         <div className="shipping-choices">
           <button
             type="button"
-            className={shippingChoice === 'automatic' ? 'shipping-choice selected' : ''}
+            className={`shipping-choice ${shippingChoice === 'automatic' ? 'selected' : ''}`}
             onClick={() => setChoice('automatic')}
           >
             <Truck size={18} />
@@ -2312,7 +2356,7 @@ function CheckoutModal({ cart, apiCall, onClose, onDone }) {
           </button>
           <button
             type="button"
-            className={shippingChoice === 'manual' ? 'shipping-choice selected' : ''}
+            className={`shipping-choice ${shippingChoice === 'manual' ? 'selected' : ''}`}
             onClick={() => setChoice('manual')}
           >
             <Store size={18} />
@@ -2335,8 +2379,9 @@ function CheckoutModal({ cart, apiCall, onClose, onDone }) {
           <div className="shipping-estimate">
             <Truck size={16} />
             <span>
-              {preview?.alternatives?.map((x) => `${x.carrier}: ${money(x.cost)}`).join(' · ') ||
-                'Estimasi pengiriman Padang tersedia setelah alamat diisi.'}
+              {preview
+                ? `${preview.carrier}: ${money(preview.cost)} · ${preview.eta}`
+                : 'Estimasi pengiriman Padang tersedia setelah alamat diisi.'}
             </span>
           </div>
         )}
@@ -2354,6 +2399,14 @@ function CheckoutModal({ cart, apiCall, onClose, onDone }) {
         <div className="checkout-total">
           <span>Subtotal barang</span>
           <b>{money(subtotal)}</b>
+        </div>
+        <div className="checkout-total">
+          <span>Ongkos kirim</span>
+          <b>{shippingCost == null ? 'Isi alamat dahulu' : money(shippingCost)}</b>
+        </div>
+        <div className="checkout-total">
+          <span>Total bayar</span>
+          <b>{shippingCost == null ? '—' : money(subtotal + shippingCost)}</b>
         </div>
         <p className="checkout-lock-note">
           <ShieldCheck size={14} /> Metode dan ongkir dikunci pada pesanan. Perubahan sepihak tidak
@@ -2378,6 +2431,7 @@ function Dashboard({
   onNavigate,
   onModal,
   onRefresh,
+  onUser,
   onRole,
   apiCall,
   notify,
@@ -2524,7 +2578,13 @@ function Dashboard({
           {role === 'seller' && (
             <SellerOverview orders={orders} user={user} onNavigate={onNavigate} onModal={onModal} />
           )}
-          {role === 'business' && <BusinessOverview services={services} onNavigate={onNavigate} />}
+          {role === 'business' && (
+            <BusinessOverview
+              services={services}
+              onNavigate={onNavigate}
+              onDetail={(id) => onModal({ type: 'service-detail', id })}
+            />
+          )}
           {isAdminRole(role) && (
             <AdminOverview services={services} orders={orders} onNavigate={onNavigate} />
           )}
@@ -2535,7 +2595,7 @@ function Dashboard({
             user={user}
             apiCall={apiCall}
             notify={notify}
-            onSaved={(updatedUser) => updateSession({ ...session, user: updatedUser })}
+            onSaved={onUser}
           />
           <div className="role-switcher">
             <span>PERAN AKTIF</span>
@@ -2974,8 +3034,11 @@ function SellerProducts({ user, apiCall, products, refresh, notify, onLogin }) {
                 type="number"
                 min="0"
                 max="100000"
-                value={p.stock}
-                onChange={async (e) => {
+                key={p.stock}
+                defaultValue={p.stock}
+                onBlur={async (e) => {
+                  if (e.target.value === '') e.target.value = p.stock;
+                  if (Number(e.target.value) === p.stock) return;
                   try {
                     await apiCall(`/products/${p._id}`, {
                       method: 'PATCH',
@@ -3213,7 +3276,7 @@ function NewProductModal({ apiCall, refresh, notify, onClose }) {
   );
 }
 
-function BusinessOverview({ services, onNavigate }) {
+function BusinessOverview({ services, onNavigate, onDetail }) {
   const grouped = services.reduce((a, s) => ((a[s.status] = (a[s.status] || 0) + 1), a), {});
   return (
     <>
@@ -3275,7 +3338,9 @@ function BusinessOverview({ services, onNavigate }) {
           onAction={() => onNavigate('devices')}
         />
         {services.length ? (
-          services.slice(0, 5).map((s) => <ServiceRow key={s._id} service={s} />)
+          services
+            .slice(0, 5)
+            .map((s) => <ServiceRow key={s._id} service={s} onClick={() => onDetail(s._id)} />)
         ) : (
           <Empty
             icon={Box}
@@ -3428,7 +3493,7 @@ function OrderRow({ order: o, onClick }) {
       <span
         className={`status-pill ${o.paymentStatus === 'paid' ? 'status-delivered' : 'status-awaiting_approval'}`}
       >
-        {o.paymentStatus === 'paid' ? 'Lunas sandbox' : 'Menunggu bayar'}
+        {paymentLabels[o.paymentStatus]}
       </span>
       <b className="order-total-small">{money(o.total)}</b>
       <ChevronRight size={15} />
@@ -3964,6 +4029,7 @@ function ServiceDetail({ id, apiCall, refresh, user, onClose, notify }) {
 }
 
 function OrdersPage({ user, orders, apiCall, refresh, onLogin, onDetail }) {
+  const [busy, setBusy] = useState('');
   if (!user)
     return (
       <div className="inner-page">
@@ -3983,7 +4049,6 @@ function OrdersPage({ user, orders, apiCall, refresh, onLogin, onDetail }) {
         </button>
       </div>
     );
-  const [busy, setBusy] = useState('');
   async function pay(id) {
     setBusy(id);
     try {
@@ -4007,11 +4072,6 @@ function OrdersPage({ user, orders, apiCall, refresh, onLogin, onDetail }) {
           </>
         }
         description="Status pembayaran dan pengiriman tersimpan bersama setiap pesanan Anda."
-        action={
-          <button className="button button-cream" onClick={() => window.scrollTo(0, 500)}>
-            Unduh laporan <ArrowDown size={14} />
-          </button>
-        }
       />
       <div className="orders-list">
         {orders.length ? (
@@ -4034,7 +4094,7 @@ function OrdersPage({ user, orders, apiCall, refresh, onLogin, onDetail }) {
                   <span
                     className={`status-pill ${o.paymentStatus === 'paid' ? 'status-delivered' : 'status-awaiting_approval'}`}
                   >
-                    {o.paymentStatus === 'paid' ? 'Pembayaran berhasil' : 'Menunggu pembayaran'}
+                    {paymentLabels[o.paymentStatus]}
                   </span>
                 </div>
               </div>
@@ -4054,7 +4114,7 @@ function OrdersPage({ user, orders, apiCall, refresh, onLogin, onDetail }) {
                 </span>
                 <b>{money(o.total)}</b>
               </div>
-              {o.paymentStatus !== 'paid' && (
+              {o.paymentStatus === 'pending' && String(o.userId) === user.id && (
                 <button
                   className="button button-dark"
                   disabled={busy === o._id}
@@ -4277,7 +4337,9 @@ function OrderDetail({ order: o, apiCall, refresh, user, onClose, notify }) {
                 {row.quantity} unit — {row.reason}
               </span>
               <small>
-                <span className={`status-pill status-${row.status}`}>{row.status}</span>
+                <span className={`status-pill status-${row.status}`}>
+                  {{ requested: 'Menunggu tinjauan', approved: 'Disetujui', rejected: 'Ditolak' }[row.status]}
+                </span>
                 {row.decisionReason && ` · ${row.decisionReason}`}
               </small>
               {isSeller && row.status === 'requested' && (
@@ -4396,7 +4458,7 @@ function NotificationPage({ notifications, onBack }) {
                 <p>{n.text}</p>
                 <small>{new Date(n.createdAt).toLocaleString('id-ID')}</small>
               </div>
-              <span className="notification-unread" />
+              {!n.read && <span className="notification-unread" />}
             </div>
           ))
         ) : (
@@ -5718,7 +5780,7 @@ function AdminSettings({ value, onChange, onSubmit }) {
       <div className="form-row">
         <Field
           label="Komisi platform (%)"
-          value={Math.round((value.commissionRate || 0.1) * 100)}
+          value={Math.round((value.commissionRate ?? 0.1) * 100)}
           onChange={(v) => onChange({ ...value, commissionRate: Number(v) / 100 })}
           type="number"
           min={0}
@@ -5865,7 +5927,8 @@ function WarrantyPage({ user, apiCall, onLogin }) {
       apiCall('/services')
         .then((rows) =>
           Promise.all(
-            rows.map(async (s) => {
+            // Garansi baru terbit setelah perangkat diserahkan.
+            rows.filter((s) => ['delivered', 'disputed'].includes(s.status)).map(async (s) => {
               const d = await apiCall(`/services/${s._id}`);
               return { service: s, ...d };
             })

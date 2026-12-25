@@ -43,6 +43,7 @@ export function registerAssistantRoutes(app) {
       limit: 20,
       standardHeaders: 'draft-7',
       legacyHeaders: false,
+      message: { error: 'Terlalu banyak pesan. Coba lagi dalam 15 menit.' },
     }),
     async (req, res) => {
       const { messages } = chatSchema.parse(req.body);

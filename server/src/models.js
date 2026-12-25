@@ -1,9 +1,14 @@
 import mongoose from 'mongoose';
 
 const { Schema, model } = mongoose;
-const loose = { strict: false, timestamps: true, minimize: false };
-const modelOf = (name, schema = loose) =>
-  mongoose.models[name] || model(name, new Schema({}, schema));
+// optimisticConcurrency: dua perubahan bersamaan pada dokumen yang sama tidak saling menimpa.
+const loose = { strict: false, timestamps: true, minimize: false, optimisticConcurrency: true };
+const modelOf = (name, ...indexes) => {
+  if (mongoose.models[name]) return mongoose.models[name];
+  const schema = new Schema({}, loose);
+  for (const index of indexes) schema.index(...[index].flat());
+  return model(name, schema);
+};
 
 // Explicit schemas keep authorization and ownership fields queryable and indexed.
 const userSchema = new Schema(
@@ -23,31 +28,42 @@ const userSchema = new Schema(
   { timestamps: true }
 );
 export const Account = mongoose.models.Account || model('Account', userSchema);
-export const RoleApplication = modelOf('RoleApplication', { ...loose, strict: false });
-export const TechnicianProfile = modelOf('TechnicianProfile', { ...loose, strict: false });
-export const SellerProfile = modelOf('SellerProfile', { ...loose, strict: false });
-export const BusinessProfile = modelOf('BusinessProfile', { ...loose, strict: false });
-export const Device = modelOf('Device', { ...loose, strict: false });
-export const ServiceCategory = modelOf('ServiceCategory', { ...loose, strict: false });
-export const ServiceRequest = modelOf('ServiceRequest', { ...loose, strict: false });
-export const DiagnosisReport = modelOf('DiagnosisReport', { ...loose, strict: false });
-export const ServiceQuote = modelOf('ServiceQuote', { ...loose, strict: false });
-export const Warranty = modelOf('Warranty', { ...loose, strict: false });
-export const WarrantyClaim = modelOf('WarrantyClaim', { ...loose, strict: false });
-export const Product = modelOf('Product', { ...loose, strict: false });
-export const Cart = modelOf('Cart', { ...loose, strict: false });
-export const Order = modelOf('Order', { ...loose, strict: false });
-export const Shipment = modelOf('Shipment', { ...loose, strict: false });
-export const Payment = modelOf('Payment', { ...loose, strict: false });
-export const LedgerEntry = modelOf('LedgerEntry', { ...loose, strict: false });
-export const PayoutRequest = modelOf('PayoutRequest', { ...loose, strict: false });
-export const Message = modelOf('Message', { ...loose, strict: false });
-const notificationSchema = new Schema({}, { ...loose, strict: false });
+export const RoleApplication = modelOf('RoleApplication', { userId: 1, status: 1 });
+export const TechnicianProfile = modelOf('TechnicianProfile', { userId: 1 });
+export const SellerProfile = modelOf('SellerProfile', { userId: 1 });
+export const BusinessProfile = modelOf('BusinessProfile', { ownerId: 1 }, { members: 1 });
+export const Device = modelOf('Device', { businessId: 1 });
+export const ServiceCategory = modelOf('ServiceCategory');
+export const ServiceRequest = modelOf(
+  'ServiceRequest',
+  { customerId: 1, createdAt: -1 },
+  { technicianId: 1, status: 1 },
+  { businessId: 1, createdAt: -1 },
+  { status: 1 }
+);
+export const DiagnosisReport = modelOf('DiagnosisReport', { requestId: 1 });
+export const ServiceQuote = modelOf('ServiceQuote', { requestId: 1, revision: -1 });
+export const Warranty = modelOf('Warranty', [{ requestId: 1 }, { unique: true }]);
+export const WarrantyClaim = modelOf('WarrantyClaim', { requestId: 1 });
+export const Product = modelOf('Product', { active: 1, createdAt: -1 }, { sellerId: 1 });
+export const Cart = modelOf('Cart', [{ userId: 1, productId: 1 }, { unique: true }]);
+export const Order = modelOf(
+  'Order',
+  { userId: 1, createdAt: -1 },
+  { 'items.sellerId': 1, createdAt: -1 }
+);
+export const Shipment = modelOf('Shipment', { orderId: 1 });
+export const Payment = modelOf('Payment', { orderId: 1 });
+export const LedgerEntry = modelOf('LedgerEntry', { userId: 1, payoutId: 1 }, { orderId: 1 });
+export const PayoutRequest = modelOf('PayoutRequest', { userId: 1 });
+export const Message = modelOf('Message', { contextType: 1, contextId: 1, createdAt: 1 });
+const notificationSchema = new Schema({}, loose);
+notificationSchema.index({ userId: 1, createdAt: -1 });
 notificationSchema.index({ whatsappMessageId: 1 }, { unique: true, sparse: true });
 export const Notification =
   mongoose.models.Notification || model('Notification', notificationSchema);
-export const Dispute = modelOf('Dispute', { ...loose, strict: false });
-export const AuditLog = modelOf('AuditLog', { ...loose, strict: false });
+export const Dispute = modelOf('Dispute', { status: 1 });
+export const AuditLog = modelOf('AuditLog', { createdAt: -1 });
 
 const paymentWebhookEventSchema = new Schema(
   {
@@ -115,7 +131,7 @@ const returnRequestSchema = new Schema(
     reviewedBy: { type: Schema.Types.ObjectId, default: null },
     reviewedAt: { type: Date, default: null },
   },
-  { timestamps: true }
+  { timestamps: true, optimisticConcurrency: true }
 );
 returnRequestSchema.index({ orderId: 1, productId: 1, userId: 1 }, { unique: true });
 export const ReturnRequest =

@@ -6,7 +6,7 @@ import {
   Product,
   ServiceCategory,
 } from './models.js';
-import { setRealtime } from './domain/shared.js';
+import { isDemo } from './domain/shared.js';
 import { registerAuthRoutes } from './domain/auth.js';
 import { registerServiceRoutes } from './domain/services.js';
 import { registerMarketplaceRoutes } from './domain/marketplace.js';
@@ -18,7 +18,6 @@ export {
   ROLES,
   serviceSteps,
   safe,
-  serviceRow,
   setRealtime,
   shippingAdapter,
   Config,
@@ -53,7 +52,7 @@ export async function seedBase() {
       },
       { upsert: true }
     );
-  if (process.env.NODE_ENV === 'production') return;
+  if (!isDemo()) return;
   const demoUsers = [
     ['Rani Putri', 'customer@techcare.test', 'customer', 'customer'],
     ['Dimas Teknisi', 'technician@techcare.test', 'technician_partner', 'technician_partner'],
@@ -71,7 +70,7 @@ export async function seedBase() {
         name,
         email,
         passwordHash: await bcrypt.default.hash('demo1234', 10),
-        roles: ['customer', role],
+        roles: [...new Set(['customer', role])],
         activeRole,
       });
     else if (email === 'admin@techcare.test' && account.name === 'Admin TechCare')

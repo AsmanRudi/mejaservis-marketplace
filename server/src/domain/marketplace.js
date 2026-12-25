@@ -1,52 +1,18 @@
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import mongoose from 'mongoose';
 import { z } from 'zod';
 import * as db from '../models.js';
-const {
-  Account,
-  RoleApplication,
-  TechnicianProfile,
-  SellerProfile,
-  BusinessProfile,
-  Device,
-  ServiceCategory,
-  ServiceRequest,
-  DiagnosisReport,
-  ServiceQuote,
-  Warranty,
-  WarrantyClaim,
-  Product,
-  Cart,
-  Order,
-  Shipment,
-  Payment,
-  LedgerEntry,
-  PayoutRequest,
-  Message,
-  Notification,
-  Dispute,
-  AuditLog,
-  PaymentWebhookEvent,
-  PasswordResetToken,
-  ProductReview,
-  ReturnRequest,
-  Config,
-} = db;
+const { SellerProfile, Product, Cart, Order, Shipment, ProductReview, ReturnRequest, Config } = db;
 import {
-  ROLES,
-  serviceSteps,
-  safe,
-  serviceRow,
   money,
   audit,
   notify,
-  logActivity,
-  ownsService,
-  isValidServiceImage,
-  findBusinessProfile,
   shippingAdapter,
   createSandboxPayment,
   settleSandboxPayment,
   setFields,
+  shipmentLabels,
+  decisionLabels,
 } from './shared.js';
 export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
   app.post('/api/shipping/quote', async (req, res) => {
@@ -62,16 +28,12 @@ export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
     res.json(await shippingAdapter.quote({ products, address: b.address }));
   });
   app.get('/api/products', async (req, res) => {
+    const q = String(req.query.q || '').slice(0, 80).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const filter = {
       active: true,
-      ...(req.query.category ? { category: req.query.category } : {}),
-      ...(req.query.q
-        ? {
-            $or: [
-              { name: new RegExp(String(req.query.q).slice(0, 80), 'i') },
-              { description: new RegExp(String(req.query.q).slice(0, 160), 'i') },
-            ],
-          }
+      ...(req.query.category ? { category: String(req.query.category) } : {}),
+      ...(q
+        ? { $or: [{ name: new RegExp(q, 'i') }, { description: new RegExp(q, 'i') }] }
         : {}),
     };
     res.json(await Product.find(filter).sort({ createdAt: -1 }));
@@ -184,7 +146,7 @@ export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
     const rows = await Cart.find({ userId: req.user.id });
     if (!rows.length) return res.status(400).json({ error: 'Keranjang masih kosong.' });
     const products = await Promise.all(rows.map((r) => Product.findById(r.productId)));
-    if (products.some((p, i) => !p || p.stock < rows[i].quantity))
+    if (products.some((p, i) => !p?.active || p.stock < rows[i].quantity))
       return res
         .status(409)
         .json({ error: 'Stok berubah atau tidak mencukupi. Tinjau kembali keranjang.' });
@@ -219,33 +181,60 @@ export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
     const total = items.reduce((sum, i) => sum + i.unitPrice * i.quantity, 0) + shipping.cost;
     const settings = await Config.findOne({ key: 'platform' });
     const commissionRate = settings?.value?.commissionRate ?? 0.1;
-    const order = await Order.create({
-      userId: req.user.id,
-      items,
-      subtotal: total - shipping.cost,
-      shipping,
-      address: b.address,
-      shippingChoice: b.shippingChoice,
-      paymentStatus: 'pending',
-      status: 'awaiting_payment',
-      total,
-      shippingCostSnapshot: shipping.cost,
-      commissionRateSnapshot: commissionRate,
-    });
-    const shipment = await Shipment.create({
-      orderId: order.id,
-      userId: req.user.id,
-      ...shipping,
-      method: b.shippingChoice,
-      status: 'label_created',
-      tracking: [{ status: 'label_created', note: 'Pengiriman disiapkan.', at: new Date() }],
-    });
-    setFields(order, { shipmentId: shipment.id });
-    await order.save();
-    const payment = await createSandboxPayment(order, b.paymentMethod);
-    setFields(order, { paymentId: payment.id });
-    await order.save();
-    await Cart.deleteMany({ userId: req.user.id });
+    const session = await mongoose.startSession();
+    let order, shipment, payment;
+    try {
+      await session.withTransaction(async () => {
+        // Menghapus keranjang lebih dulu membuat klik ganda hanya menghasilkan satu pesanan.
+        const claimed = await Cart.deleteMany(
+          { _id: { $in: rows.map((row) => row._id) } },
+          { session }
+        );
+        if (claimed.deletedCount !== rows.length)
+          throw Object.assign(new Error('Keranjang ini sudah diproses.'), { status: 409 });
+        [order] = await Order.create(
+          [
+            {
+              userId: req.user.id,
+              items,
+              subtotal: total - shipping.cost,
+              shipping,
+              address: b.address,
+              shippingChoice: b.shippingChoice,
+              paymentStatus: 'pending',
+              status: 'awaiting_payment',
+              total,
+              shippingCostSnapshot: shipping.cost,
+              commissionRateSnapshot: commissionRate,
+            },
+          ],
+          { session }
+        );
+        [shipment] = await Shipment.create(
+          [
+            {
+              orderId: order.id,
+              userId: req.user.id,
+              ...shipping,
+              method: b.shippingChoice,
+              status: 'label_created',
+              tracking: [
+                { status: 'label_created', note: 'Pengiriman disiapkan.', at: new Date() },
+              ],
+            },
+          ],
+          { session }
+        );
+        payment = await createSandboxPayment(order, b.paymentMethod, session);
+        setFields(order, { shipmentId: shipment.id, paymentId: payment.id });
+        await order.save({ session });
+      });
+    } catch (error) {
+      if (!error.status) throw error;
+      return res.status(error.status).json({ error: error.message });
+    } finally {
+      await session.endSession();
+    }
     await audit(req.user.id, 'order.created', 'Order', order.id);
     res.status(201).json({ order, shipment, payment });
   });
@@ -365,7 +354,7 @@ export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
       reviewedAt: new Date(),
     });
     await row.save();
-    await notify(row.userId, 'order.return.updated', `Status retur: ${row.status}. ${body.reason}`);
+    await notify(row.userId, 'order.return.updated', `Retur ${decisionLabels[row.status]}. ${body.reason}`);
     await audit(req.user.id, `order.return.${row.status}`, 'ReturnRequest', row.id);
     res.json(row);
   });
@@ -473,7 +462,9 @@ export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
         note: z.string().max(300).optional(),
       })
       .parse(req.body);
-    if (row.method !== 'manual' && !req.user.roles.includes('admin'))
+    if (order.paymentStatus !== 'paid')
+      return res.status(409).json({ error: 'Pengiriman menunggu pembayaran pesanan.' });
+    if (row.method !== 'manual' && !req.user.roles.some((r) => ['admin', 'super_admin'].includes(r)))
       return res
         .status(409)
         .json({ error: 'Pembaruan status logistik otomatis dikelola adapter logistik.' });
@@ -484,6 +475,7 @@ export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
       tracking: [...row.tracking, { status: b.status, note: b.note || '', at: new Date() }],
     });
     await row.save();
+    await notify(order.userId, 'shipment.updated', `Status pengiriman: ${shipmentLabels[b.status]}.`);
     await audit(req.user.id, 'shipment.updated', 'Shipment', row.id);
     res.json(row);
   });
@@ -509,13 +501,13 @@ export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
         ...shipment.tracking,
         {
           status: nextStatus,
-          note: `Pembaruan logistik otomatis simulasi: ${nextStatus}.`,
+          note: `Pembaruan logistik otomatis simulasi: ${shipmentLabels[nextStatus]}.`,
           at: new Date(),
         },
       ],
     });
     await shipment.save();
-    await notify(order.userId, 'shipment.updated', `Status pengiriman: ${nextStatus}.`);
+    await notify(order.userId, 'shipment.updated', `Status pengiriman: ${shipmentLabels[nextStatus]}.`);
     await audit(req.user.id, 'shipment.mock.synced', 'Shipment', shipment.id);
     res.json(shipment);
   });

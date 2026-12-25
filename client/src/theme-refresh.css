@@ -541,6 +541,19 @@ textarea:focus-visible {
     display: none;
   }
 }
+/* Di ponsel tombol Keluar pindah ke menu agar header tidak melebihi layar. */
+@media (max-width: 620px) {
+  .header-actions .button-logout {
+    display: none;
+  }
+  .header-actions {
+    gap: 2px;
+  }
+  .seller-shortcuts,
+  .seller-product-row {
+    flex-wrap: wrap;
+  }
+}
 
 /* Consistent soft corners and lightweight motion across app pages */
 :root {

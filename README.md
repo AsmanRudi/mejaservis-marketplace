@@ -49,6 +49,15 @@ npm run dev
 
 Web tersedia di <http://localhost:5173>, API di <http://localhost:4000>. Jika `mongod` tidak dikenali, instal MongoDB Community Server dan tambahkan folder `bin` ke PATH, atau atur `MONGO_URI` ke database yang dapat diakses.
 
+Akun dan produk demo hanya aktif bila `NODE_ENV` bukan `production` dan `MONGO_URI` menunjuk ke MongoDB di komputer sendiri (`127.0.0.1` atau `localhost`).
+
+Untuk menjalankan tes API, pakai replica set MongoDB khusus uji. Tes membuat dan menghapus database uji sendiri; tanpa `TEST_MONGO_URI` tes ini dilewati:
+
+```powershell
+$env:TEST_MONGO_URI = 'mongodb://127.0.0.1:27018/?replicaSet=techcare-dev'
+npm --prefix server test
+```
+
 ## 3. Contoh output
 
 Cek API di <http://localhost:4000/api/health>. Pada mode lokal, responsnya berbentuk:

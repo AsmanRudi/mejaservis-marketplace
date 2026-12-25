@@ -2,11 +2,7 @@ import { z } from 'zod';
 import * as db from '../models.js';
 const {
   Account,
-  RoleApplication,
   TechnicianProfile,
-  SellerProfile,
-  BusinessProfile,
-  Device,
   ServiceCategory,
   ServiceRequest,
   DiagnosisReport,
@@ -14,28 +10,17 @@ const {
   ServiceReview,
   Warranty,
   WarrantyClaim,
-  Product,
-  Cart,
-  Order,
-  Shipment,
-  Payment,
-  LedgerEntry,
-  PayoutRequest,
   Message,
-  Notification,
   Dispute,
-  AuditLog,
-  PaymentWebhookEvent,
-  PasswordResetToken,
-  ProductReview,
-  ReturnRequest,
   Config,
 } = db;
 import {
-  ROLES,
+  serviceRows,
+  accountsById,
   serviceSteps,
-  safe,
-  serviceRow,
+  scheduleConflictFilter,
+  statusLabels,
+  decisionLabels,
   money,
   audit,
   notify,
@@ -44,27 +29,21 @@ import {
   ownsService,
   isValidServiceImage,
   findBusinessProfile,
-  shippingAdapter,
-  createSandboxPayment,
-  settleSandboxPayment,
   setFields,
   canTransitionService,
   canStartPaidRepair,
   canAssignTechnician,
-  scheduleConflictFilter,
 } from './shared.js';
 export function registerServiceRoutes(app, { requireAuth, allow }) {
   app.get('/api/services/categories', async (_req, res) =>
     res.json(await ServiceCategory.find({ active: true }).sort({ name: 1 }))
   );
   app.get('/api/services/technicians', async (_req, res) => {
-    const profiles = await TechnicianProfile.find({ available: true, verified: true });
-    const rows = await Promise.all(
-      profiles.map(async (p) => ({
-        ...p.toObject(),
-        user: await Account.findById(p.userId).select('name'),
-      }))
-    );
+    const profiles = await TechnicianProfile.find({ available: true, verified: true })
+      .select('userId skills areas methods available verified rating jobsDone reviewCount')
+      .lean();
+    const accounts = await accountsById(profiles.map((p) => p.userId), 'name');
+    const rows = profiles.map((p) => ({ ...p, user: accounts.get(String(p.userId)) || null }));
     res.json(rows.sort((a, b) => b.rating - a.rating || b.jobsDone - a.jobsDone));
   });
   app.get('/api/services', requireAuth, async (req, res) => {
@@ -89,8 +68,11 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
                   : []),
             ],
           };
-    const rows = await ServiceRequest.find(filter).sort({ createdAt: -1 }).limit(100);
-    res.json(await Promise.all(rows.map(serviceRow)));
+    const rows = await ServiceRequest.find(filter)
+      .select('-media')
+      .sort({ createdAt: -1 })
+      .limit(100);
+    res.json(await serviceRows(rows));
   });
   app.post('/api/services', requireAuth, allow('customer', 'business'), async (req, res) => {
     const body = z
@@ -254,8 +236,14 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
   app.get('/api/services/:id', requireAuth, async (req, res) => {
     const row = await ServiceRequest.findById(req.params.id);
     if (!row) return res.status(404).json({ error: 'Tiket tidak ditemukan.' });
-    if (!ownsService(req.user, row))
-      return res.status(403).json({ error: 'Tidak berhak melihat tiket ini.' });
+    if (!ownsService(req.user, row)) {
+      const business =
+        row.businessId && req.user.roles.includes('business')
+          ? await findBusinessProfile(req.user.id)
+          : null;
+      if (!business || String(business.id) !== String(row.businessId))
+        return res.status(403).json({ error: 'Tidak berhak melihat tiket ini.' });
+    }
     const [diagnoses, quotes, messages, claims, review] = await Promise.all([
       DiagnosisReport.find({ requestId: row.id }).sort({ createdAt: -1 }),
       ServiceQuote.find({ requestId: row.id }).sort({ revision: -1 }),
@@ -264,7 +252,7 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
       ServiceReview.findOne({ requestId: row.id }),
     ]);
     res.json({
-      request: row,
+      request: (await serviceRows([row]))[0],
       diagnoses,
       quotes,
       activity: row.activity || [],
@@ -508,7 +496,9 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
     if (!['cancelled', 'disputed'].includes(status) && !canTransitionService(row.status, status))
       return res
         .status(409)
-        .json({ error: `Perubahan ${row.status} → ${status} tidak diperbolehkan.` });
+        .json({
+          error: `Perubahan ${statusLabels[row.status]} → ${statusLabels[status]} tidak diperbolehkan.`,
+        });
     if (
       ['in_progress', 'quality_check', 'completed', 'delivered'].includes(status) &&
       !canStartPaidRepair(row)
@@ -517,9 +507,9 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
         .status(409)
         .json({ error: 'Penawaran yang disetujui pelanggan diperlukan sebelum pengerjaan.' });
     setFields(row, { status });
-    logActivity(row, req.user.id, status, note || `Status diperbarui menjadi ${status}.`);
+    logActivity(row, req.user.id, status, note || `Status diperbarui menjadi ${statusLabels[status]}.`);
     await row.save();
-    await notify(row.customerId, 'service.status', `Status servis sekarang: ${status}.`);
+    await notify(row.customerId, 'service.status', `Status servis sekarang: ${statusLabels[status]}.`);
     if (status === 'delivered') {
       const quote = await ServiceQuote.findById(row.approvedQuoteId);
       const days = row.warrantySnapshot?.days ?? quote?.warrantyDays ?? 30;
@@ -596,7 +586,7 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
     await notify(
       claim.customerId,
       'warranty.claim.updated',
-      `Klaim garansi: ${claim.status}. ${b.reason}`
+      `Klaim garansi ${decisionLabels[claim.status]}. ${b.reason}`
     );
     await audit(req.user.id, `warranty.claim.${b.decision}`, 'WarrantyClaim', claim.id);
     res.json(claim);

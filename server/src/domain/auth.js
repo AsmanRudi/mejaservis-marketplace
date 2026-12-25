@@ -2,60 +2,24 @@ import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import * as db from '../models.js';
 import { normalizeWhatsAppNumber } from './whatsapp.js';
-const {
-  Account,
-  RoleApplication,
-  TechnicianProfile,
-  SellerProfile,
-  BusinessProfile,
-  Device,
-  ServiceCategory,
-  ServiceRequest,
-  DiagnosisReport,
-  ServiceQuote,
-  Warranty,
-  WarrantyClaim,
-  Product,
-  Cart,
-  Order,
-  Shipment,
-  Payment,
-  LedgerEntry,
-  PayoutRequest,
-  Message,
-  Notification,
-  Dispute,
-  AuditLog,
-  PaymentWebhookEvent,
-  PasswordResetToken,
-  ProductReview,
-  ReturnRequest,
-  Config,
-} = db;
+const { Account, PasswordResetToken } = db;
 import {
   ROLES,
   serviceSteps,
   safe,
-  serviceRow,
-  money,
   audit,
-  notify,
-  logActivity,
-  ownsService,
-  isValidServiceImage,
-  findBusinessProfile,
-  shippingAdapter,
-  createSandboxPayment,
-  settleSandboxPayment,
   disconnectUserSockets,
   hasAnyRole,
+  isDemo,
 } from './shared.js';
+// Hash acak agar email yang tidak terdaftar memakan waktu login yang sama.
+const unknownUserHash = '$2a$12$yvxLm6zuL.FrDa.eYR3LF.pXaBYOyqB495bn8b5Frt/AJM1//EWk2';
 export function registerAuthRoutes(app, { requireAuth, allow }) {
   app.get('/api/health', (_req, res) =>
     res.json({
       ok: true,
       service: 'MejaServis Padang API',
-      mode: process.env.NODE_ENV === 'production' ? 'production' : 'demo',
+      mode: isDemo() ? 'demo' : 'production',
       database: 'MongoDB',
       adapters: ['AI chat optional', 'payment sandbox', 'shipping mock', 'notifications mock'],
     })
@@ -70,10 +34,7 @@ export function registerAuthRoutes(app, { requireAuth, allow }) {
       })
       .parse(req.body);
     const email = input.email.toLowerCase();
-    if (
-      process.env.NODE_ENV === 'production' &&
-      email === process.env.SUPER_ADMIN_EMAIL?.trim().toLowerCase()
-    )
+    if (!isDemo() && email === process.env.SUPER_ADMIN_EMAIL?.trim().toLowerCase())
       return res.status(409).json({ error: 'Akun admin utama disiapkan melalui proses bootstrap.' });
     if (await Account.exists({ email }))
       return res.status(409).json({ error: 'Email sudah terdaftar.' });
@@ -94,7 +55,11 @@ export function registerAuthRoutes(app, { requireAuth, allow }) {
       .parse(req.body);
     const user = await Account.findOne({ email: input.email.toLowerCase() });
     const bcrypt = await import('bcryptjs');
-    if (!user || !(await bcrypt.default.compare(input.password, user.passwordHash)))
+    const matches = await bcrypt.default.compare(
+      input.password,
+      user?.passwordHash || unknownUserHash
+    );
+    if (!user || !matches)
       return res.status(401).json({ error: 'Email atau kata sandi salah.' });
     if (user.status === 'suspended')
       return res
@@ -111,8 +76,7 @@ export function registerAuthRoutes(app, { requireAuth, allow }) {
     });
   });
   app.post('/api/auth/demo-login', async (req, res) => {
-    if (process.env.NODE_ENV === 'production')
-      return res.status(404).json({ error: 'Endpoint tidak ditemukan.' });
+    if (!isDemo()) return res.status(404).json({ error: 'Endpoint tidak ditemukan.' });
     const { email } = z.object({ email: z.string().email().max(180) }).parse(req.body);
     const normalizedEmail = email.toLowerCase();
     if (!normalizedEmail.endsWith('@techcare.test'))
@@ -141,7 +105,7 @@ export function registerAuthRoutes(app, { requireAuth, allow }) {
         tokenHash: createHash('sha256').update(token).digest('hex'),
         expiresAt: new Date(Date.now() + 15 * 60 * 1000),
       });
-      if (process.env.PASSWORD_RESET_DEMO === 'true' && process.env.NODE_ENV !== 'production')
+      if (process.env.PASSWORD_RESET_DEMO === 'true' && isDemo())
         console.info(`[email-mock] password reset token for ${account.email}: ${token}`);
     }
     res.json({ message: 'Jika alamat tersebut terdaftar, instruksi reset telah dikirim.' });
@@ -225,7 +189,7 @@ export function registerAuthRoutes(app, { requireAuth, allow }) {
       serviceStatuses: serviceSteps,
       serviceMethods: ['walk_in', 'technician_visit', 'pickup_delivery'],
       shipmentMethods: ['manual', 'automatic'],
-      demoAccounts: process.env.NODE_ENV === 'production' ? [] : [
+      demoAccounts: !isDemo() ? [] : [
         { role: 'customer', email: 'customer@techcare.test' },
         { role: 'technician_partner', email: 'technician@techcare.test' },
         { role: 'technician_internal', email: 'internal@techcare.test' },

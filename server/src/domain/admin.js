@@ -7,17 +7,11 @@ const {
   TechnicianProfile,
   SellerProfile,
   BusinessProfile,
-  Device,
   ServiceCategory,
   ServiceRequest,
-  DiagnosisReport,
-  ServiceQuote,
-  Warranty,
   WarrantyClaim,
   Product,
-  Cart,
   Order,
-  Shipment,
   Payment,
   LedgerEntry,
   PayoutRequest,
@@ -25,37 +19,29 @@ const {
   Notification,
   Dispute,
   AuditLog,
-  PaymentWebhookEvent,
-  PasswordResetToken,
-  ProductReview,
   ServiceReview,
-  ReturnRequest,
   Config,
 } = db;
 import {
-  ROLES,
-  serviceSteps,
-  safe,
-  serviceRow,
   money,
   audit,
   notify,
   notifyAdmins,
-  logActivity,
   ownsService,
-  isValidServiceImage,
-  findBusinessProfile,
-  shippingAdapter,
-  createSandboxPayment,
-  settleSandboxPayment,
   disconnectUserSockets,
   setFields,
+  accountsById,
+  decisionLabels,
 } from './shared.js';
 import { normalizeWhatsAppNumber, sendWhatsAppNotification, whatsappConfig } from './whatsapp.js';
 export function registerAdminRoutes(app, { requireAuth, allow }) {
   app.get('/api/notifications', requireAuth, async (req, res) =>
     res.json(await Notification.find({ userId: req.user.id }).sort({ createdAt: -1 }).limit(100))
   );
+  app.post('/api/notifications/read', requireAuth, async (req, res) => {
+    await Notification.updateMany({ userId: req.user.id, read: false }, { $set: { read: true } });
+    res.status(204).end();
+  });
   app.get(
     '/api/admin/notifications',
     requireAuth,
@@ -114,7 +100,7 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
       } catch {
         result = { whatsappStatus: 'failed', whatsappErrorCode: 'dispatch_error' };
       }
-      Object.assign(notification, result, { whatsappStatusAt: new Date() });
+      setFields(notification, { ...result, whatsappStatusAt: new Date() });
       await notification.save();
       await audit(req.user.id, 'notification.whatsapp.retry', 'Notification', notification.id, {
         status: notification.whatsappStatus,
@@ -158,14 +144,18 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
       order.items.some((i) => String(i.sellerId) === req.user.id);
     if (!allowed) return res.status(403).json({ error: 'Tidak berhak melihat pesanan ini.' });
     const b = z.object({ text: z.string().trim().min(1).max(2000) }).parse(req.body);
-    res.status(201).json(
-      await Message.create({
-        contextType: 'order',
-        contextId: order.id,
-        userId: req.user.id,
-        text: b.text,
-      })
-    );
+    const message = await Message.create({
+      contextType: 'order',
+      contextId: order.id,
+      userId: req.user.id,
+      text: b.text,
+    });
+    const recipients =
+      String(order.userId) === req.user.id
+        ? new Set(order.items.map((i) => String(i.sellerId)))
+        : [order.userId];
+    for (const to of recipients) await notify(to, 'message.new', 'Pesan baru pada pesanan.');
+    res.status(201).json(message);
   });
   app.get('/api/role-applications', requireAuth, allow('admin', 'super_admin'), async (_req, res) =>
     res.json(await RoleApplication.find().sort({ createdAt: -1 }).limit(200))
@@ -256,7 +246,7 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
       await notify(
         appRow.userId,
         'role.application',
-        `Pengajuan peran ${appRow.role}: ${appRow.status}.`
+        `Pengajuan peran ${appRow.role} ${decisionLabels[appRow.status]}.`
       );
       await audit(req.user.id, `role.application.${appRow.status}`, 'RoleApplication', appRow.id);
       res.json(appRow);
@@ -287,13 +277,14 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
       activeProducts: products,
       openWarrantyClaims: claims,
       sandboxVolume: revenue[0]?.total || 0,
-      settings: settings?.value || {
+      settings: {
         commissionRate: 0.1,
         warrantyDefaults: { phone: 30, laptop: 30 },
         diagnosisFee: 0,
         visitFee: 0,
         cancellationPolicy: 'Sebelum konfirmasi teknisi',
         refundPolicy: 'Ditinjau admin secara simulasi',
+        ...settings?.value,
       },
     });
   });
@@ -358,7 +349,7 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
       .parse(req.body);
     const cfg = await Config.findOneAndUpdate(
       { key: 'platform' },
-      { $set: { value: b } },
+      { $set: Object.fromEntries(Object.entries(b).map(([key, value]) => [`value.${key}`, value])) },
       { upsert: true, new: true }
     );
     await audit(req.user.id, 'admin.settings.updated', 'Config', cfg.id);
@@ -481,15 +472,9 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
     }
   );
   app.get('/api/admin/sellers', requireAuth, allow('admin', 'super_admin'), async (_req, res) => {
-    const profiles = await SellerProfile.find().sort({ createdAt: -1 });
-    res.json(
-      await Promise.all(
-        profiles.map(async (profile) => ({
-          ...profile.toObject(),
-          user: await Account.findById(profile.userId).select('name email'),
-        }))
-      )
-    );
+    const profiles = await SellerProfile.find().sort({ createdAt: -1 }).lean();
+    const accounts = await accountsById(profiles.map((row) => row.userId), 'name email');
+    res.json(profiles.map((row) => ({ ...row, user: accounts.get(String(row.userId)) || null })));
   });
   app.patch(
     '/api/admin/sellers/:id',
@@ -531,15 +516,9 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
     requireAuth,
     allow('admin', 'super_admin'),
     async (_req, res) => {
-      const profiles = await TechnicianProfile.find().sort({ createdAt: -1 });
-      res.json(
-        await Promise.all(
-          profiles.map(async (profile) => ({
-            ...profile.toObject(),
-            user: await Account.findById(profile.userId).select('name email status'),
-          }))
-        )
-      );
+      const profiles = await TechnicianProfile.find().sort({ createdAt: -1 }).lean();
+      const accounts = await accountsById(profiles.map((row) => row.userId), 'name email status');
+      res.json(profiles.map((row) => ({ ...row, user: accounts.get(String(row.userId)) || null })));
     }
   );
   app.patch(

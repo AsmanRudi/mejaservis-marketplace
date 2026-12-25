@@ -17,3 +17,5 @@ MONITOR_PROGRESS.md
 client/.env.example
 output/
 docs/
+# Hasil sementara render video dan Chrome
+tmp/

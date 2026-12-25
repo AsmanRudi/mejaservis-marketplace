@@ -15,6 +15,8 @@ import { Account } from './models.js';
 
 const app = express();
 const isVercel = process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV);
+// Tanpa ini semua pengunjung berbagi IP proxy Vercel, sehingga batas login terkunci bersama.
+if (isVercel) app.set('trust proxy', 1);
 const server = isVercel ? null : createServer(app);
 const allowedOrigins = new Set(
   (process.env.CLIENT_URLS || process.env.CLIENT_URL || 'http://localhost:5173')
@@ -24,8 +26,7 @@ const allowedOrigins = new Set(
 );
 const corsOptions = {
   origin(origin, callback) {
-    if (!origin || allowedOrigins.has(origin)) return callback(null, true);
-    callback(new Error('Origin tidak diizinkan.'));
+    callback(null, !origin || allowedOrigins.has(origin));
   },
   methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
 };
@@ -64,6 +65,8 @@ app.use(
   rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 40,
+    skip: (req) => req.method !== 'POST' || req.path === '/logout',
+    message: { error: 'Terlalu banyak percobaan. Coba lagi dalam 15 menit.' },
     standardHeaders: 'draft-7',
     legacyHeaders: false,
   })
@@ -163,7 +166,7 @@ app.use((err, req, res, _next) => {
     ? 400
     : err.type === 'entity.too.large'
       ? 413
-      : err.code === 11000
+      : err.code === 11000 || err.name === 'VersionError'
         ? 409
         : 500;
   const payload = {
@@ -172,7 +175,9 @@ app.use((err, req, res, _next) => {
       : status === 413
         ? 'Ukuran data melebihi batas 1 MB.'
         : status === 409
-          ? 'Data tersebut sudah tersedia.'
+          ? err.name === 'VersionError'
+            ? 'Data baru saja berubah. Muat ulang lalu coba kembali.'
+            : 'Data tersebut sudah tersedia.'
           : 'Terjadi kesalahan pada server.',
     requestId: req.requestId,
   };
