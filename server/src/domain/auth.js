@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import * as db from '../models.js';
 import { normalizeWhatsAppNumber } from './whatsapp.js';
+import { emailEnabled, sendEmail } from '../email.js';
 const { Account, PasswordResetToken } = db;
 import {
   ROLES,
@@ -11,6 +12,7 @@ import {
   disconnectUserSockets,
   hasAnyRole,
   isDemo,
+  publicStore,
 } from './shared.js';
 // Hash acak agar email yang tidak terdaftar memakan waktu login yang sama.
 const unknownUserHash = '$2a$12$yvxLm6zuL.FrDa.eYR3LF.pXaBYOyqB495bn8b5Frt/AJM1//EWk2';
@@ -105,6 +107,16 @@ export function registerAuthRoutes(app, { requireAuth, allow }) {
         tokenHash: createHash('sha256').update(token).digest('hex'),
         expiresAt: new Date(Date.now() + 15 * 60 * 1000),
       });
+      if (emailEnabled()) {
+        const site = (process.env.CLIENT_URLS || process.env.CLIENT_URL || '').split(',')[0].trim();
+        // Tidak ditunggu agar waktu respons sama dengan email yang tidak terdaftar.
+        // shortcut: di Vercel pengiriman bisa terpotong, pakai waitUntil bila pindah ke sana.
+        sendEmail({
+          to: account.email,
+          subject: 'Atur ulang kata sandi',
+          text: `Buka tautan ini dalam 15 menit untuk membuat kata sandi baru:\n${site}/#reset=${token}\n\nAbaikan email ini bila Anda tidak memintanya.`,
+        }).catch((error) => console.error(`[email] ${error.message}`));
+      }
       if (process.env.PASSWORD_RESET_DEMO === 'true' && isDemo())
         console.info(`[email-mock] password reset token for ${account.email}: ${token}`);
     }
@@ -185,6 +197,9 @@ export function registerAuthRoutes(app, { requireAuth, allow }) {
   });
   app.get('/api/meta', async (_req, res) =>
     res.json({
+      mode: isDemo() ? 'demo' : 'production',
+      store: await publicStore(),
+      passwordReset: emailEnabled() || (isDemo() && process.env.PASSWORD_RESET_DEMO === 'true'),
       roles: ROLES,
       serviceStatuses: serviceSteps,
       serviceMethods: ['walk_in', 'technician_visit', 'pickup_delivery'],

@@ -2,30 +2,61 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import * as db from '../models.js';
-const { SellerProfile, Product, Cart, Order, Shipment, ProductReview, ReturnRequest, Config } = db;
+const { SellerProfile, Product, Cart, Order, Shipment, ProductReview, ReturnRequest, Config, Payment } = db;
+import { decodePhoto, photoUrl, savePhoto } from '../storage.js';
 import {
   money,
   audit,
   notify,
   shippingAdapter,
-  createSandboxPayment,
-  settleSandboxPayment,
+  createPayment,
+  settlePayment,
+  isDemo,
+  isValidServiceImage,
+  notifyAdmins,
+  publicStore,
   setFields,
   shipmentLabels,
   decisionLabels,
 } from './shared.js';
+const photoInput = z
+  .string()
+  .max(280000)
+  .refine(isValidServiceImage, 'Foto tidak valid atau lebih dari 200 KB')
+  .optional();
+const withoutPhoto = (product) => {
+  const { photo: _photo, ...rest } = product.toObject();
+  return rest;
+};
+const isAdmin = (user) => user.roles.some((role) => ['admin', 'super_admin'].includes(role));
+async function announcePaid(order, text) {
+  await notify(order.userId, 'order.paid', text);
+  await Promise.all(
+    [...new Set(order.items.map((item) => String(item.sellerId)))].map((sellerId) =>
+      notify(
+        sellerId,
+        'order.paid.seller',
+        'Pesanan baru telah dibayar. Siapkan barang untuk diproses.'
+      )
+    )
+  );
+}
 export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
   app.post('/api/shipping/quote', async (req, res) => {
+    if (!isDemo())
+      return res.status(409).json({ error: 'Toko memakai kurir dan ongkir yang diatur sendiri.' });
     const b = z
       .object({
         productIds: z.array(z.string()).min(1).max(30),
+        quantities: z.array(z.number().int().min(1).max(30)).max(30).optional(),
         address: z.string().min(5).max(240),
       })
       .parse(req.body);
-    const products = await Product.find({ _id: { $in: b.productIds }, active: true });
+    const found = await Product.find({ _id: { $in: b.productIds }, active: true }).select('-photo');
+    const products = b.productIds.map((id) => found.find((p) => p.id === id)).filter(Boolean);
     if (products.length !== b.productIds.length)
       return res.status(400).json({ error: 'Ada produk yang tidak tersedia.' });
-    res.json(await shippingAdapter.quote({ products, address: b.address }));
+    res.json(await shippingAdapter.quote({ products, quantities: b.quantities, address: b.address }));
   });
   app.get('/api/products', async (req, res) => {
     const q = String(req.query.q || '').slice(0, 80).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -36,7 +67,19 @@ export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
         ? { $or: [{ name: new RegExp(q, 'i') }, { description: new RegExp(q, 'i') }] }
         : {}),
     };
-    res.json(await Product.find(filter).sort({ createdAt: -1 }));
+    // shortcut: 200 produk terbaru, tambah halaman bila katalog satu toko melewatinya.
+    res.json(await Product.find(filter).select('-photo').sort({ createdAt: -1 }).limit(200));
+  });
+  app.get('/api/products/:id/photo', async (req, res) => {
+    const product = await Product.findById(req.params.id).select('photo');
+    if (!product?.photo) return res.status(404).json({ error: 'Foto tidak ditemukan.' });
+    if (product.photo.startsWith('r2:')) {
+      res.set('Cache-Control', 'public, max-age=1800');
+      return res.redirect(photoUrl(product.photo));
+    }
+    const { type, bytes } = decodePhoto(product.photo);
+    // Alamat foto memuat versi, jadi aman disimpan lama oleh browser.
+    res.set('Cache-Control', 'public, max-age=31536000, immutable').type(type).send(bytes);
   });
   app.post('/api/products', requireAuth, allow('seller'), async (req, res) => {
     const b = z
@@ -53,8 +96,11 @@ export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
         image: z.string().max(20).default('📦'),
         conditionChecklist: z.array(z.string().min(2).max(100)).max(20).optional(),
         damageNotes: z.string().max(500).optional(),
+        photo: photoInput,
       })
       .parse(req.body);
+    if (!isDemo() && b.shippingType !== 'manual')
+      return res.status(400).json({ error: 'Isi kurir dan ongkir untuk pengiriman produk ini.' });
     if (b.condition === 'used' && (!b.conditionChecklist?.length || !b.damageNotes?.trim()))
       return res
         .status(400)
@@ -70,15 +116,16 @@ export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
     if (!seller) return res.status(403).json({ error: 'Toko terverifikasi diperlukan.' });
     const product = await Product.create({
       ...b,
+      ...(b.photo ? { photo: await savePhoto(b.photo, 'produk'), photoVersion: Date.now() } : {}),
       sku: `SKU-${Date.now()}-${Math.floor(Math.random() * 9999)}`,
       sellerId: req.user.id,
       active: true,
     });
     await audit(req.user.id, 'product.created', 'Product', product.id);
-    res.status(201).json(product);
+    res.status(201).json(withoutPhoto(product));
   });
   app.get('/api/seller/products', requireAuth, allow('seller'), async (req, res) =>
-    res.json(await Product.find({ sellerId: req.user.id }).sort({ createdAt: -1 }))
+    res.json(await Product.find({ sellerId: req.user.id }).select('-photo').sort({ createdAt: -1 }))
   );
   app.get('/api/seller/profile', requireAuth, allow('seller'), async (req, res) => {
     const profile = await SellerProfile.findOne({ userId: req.user.id });
@@ -90,6 +137,9 @@ export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
     if (!p) return res.status(404).json({ error: 'Produk tidak ditemukan di toko Anda.' });
     const b = z
       .object({
+        name: z.string().trim().min(3).max(120).optional(),
+        description: z.string().trim().min(10).max(1600).optional(),
+        photo: photoInput,
         price: money.optional(),
         stock: z.number().int().min(0).max(100000).optional(),
         active: z.boolean().optional(),
@@ -98,10 +148,12 @@ export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
       })
       .strict()
       .parse(req.body);
+    if (b.photo) Object.assign(b, { photo: await savePhoto(b.photo, 'produk'), photoVersion: Date.now() });
+    if (b.manualCourier?.trim() && b.manualShippingCost !== undefined) b.shippingType = 'manual';
     setFields(p, b);
     await p.save();
     await audit(req.user.id, 'product.updated', 'Product', p.id);
-    res.json(p);
+    res.json(withoutPhoto(p));
   });
   app.delete('/api/products/:id', requireAuth, allow('seller'), async (req, res) => {
     const p = await Product.findOne({ _id: req.params.id, sellerId: req.user.id });
@@ -140,12 +192,23 @@ export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
       .object({
         address: z.string().min(5).max(240),
         shippingChoice: z.enum(['manual', 'automatic']),
-        paymentMethod: z.enum(['sandbox_card', 'sandbox_transfer']).default('sandbox_transfer'),
+        paymentMethod: z
+          .enum(['sandbox_card', 'sandbox_transfer', 'bank_transfer'])
+          .default(isDemo() ? 'sandbox_transfer' : 'bank_transfer'),
       })
       .parse(req.body);
+    // Pembayaran dan ongkir simulasi tidak boleh dipakai pada toko sungguhan.
+    if (!isDemo() && (b.paymentMethod !== 'bank_transfer' || b.shippingChoice !== 'manual'))
+      return res
+        .status(400)
+        .json({ error: 'Toko ini memakai transfer bank dan pengiriman yang diatur seller.' });
+    if (b.paymentMethod === 'bank_transfer' && !(await publicStore()).bankAccountNumber)
+      return res
+        .status(409)
+        .json({ error: 'Toko belum mengatur rekening pembayaran. Hubungi toko untuk memesan.' });
     const rows = await Cart.find({ userId: req.user.id });
     if (!rows.length) return res.status(400).json({ error: 'Keranjang masih kosong.' });
-    const products = await Promise.all(rows.map((r) => Product.findById(r.productId)));
+    const products = await Promise.all(rows.map((r) => Product.findById(r.productId).select('-photo')));
     if (products.some((p, i) => !p?.active || p.stock < rows[i].quantity))
       return res
         .status(409)
@@ -153,18 +216,26 @@ export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
     const sellers = [...new Set(products.map((p) => String(p.sellerId)))];
     if (sellers.length !== 1)
       return res.status(400).json({
-        error: 'Untuk demo, satu checkout hanya dapat memproses produk dari satu seller.',
+        error: 'Satu pesanan hanya dapat memuat produk dari satu toko. Pisahkan pesanan Anda.',
       });
     if (b.shippingChoice === 'manual' && products.some((p) => p.shippingType !== 'manual'))
       return res
         .status(400)
         .json({ error: 'Produk seller ini tidak menyediakan pengiriman manual.' });
+    // Satu paket per pesanan: dipakai ongkir tertinggi dari semua produk, bukan produk pertama.
+    const manual = products.reduce((a, p) =>
+      (p.manualShippingCost ?? -1) > (a.manualShippingCost ?? -1) ? p : a
+    );
     const shipping =
       b.shippingChoice === 'automatic'
-        ? await shippingAdapter.quote({ products, address: b.address })
+        ? await shippingAdapter.quote({
+            products,
+            quantities: rows.map((row) => row.quantity),
+            address: b.address,
+          })
         : {
-            carrier: products[0].manualCourier,
-            cost: products[0].manualShippingCost,
+            carrier: manual.manualCourier,
+            cost: manual.manualShippingCost,
             eta: 'Sesuai estimasi seller',
             trackingNumber: null,
           };
@@ -225,7 +296,7 @@ export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
           ],
           { session }
         );
-        payment = await createSandboxPayment(order, b.paymentMethod, session);
+        payment = await createPayment(order, b.paymentMethod, session);
         setFields(order, { shipmentId: shipment.id, paymentId: payment.id });
         await order.save({ session });
       });
@@ -354,34 +425,107 @@ export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
       reviewedAt: new Date(),
     });
     await row.save();
+    if (row.status === 'approved')
+      await notifyAdmins('order.return.approved', 'Retur disetujui. Dana pembeli perlu dikembalikan.');
     await notify(row.userId, 'order.return.updated', `Retur ${decisionLabels[row.status]}. ${body.reason}`);
     await audit(req.user.id, `order.return.${row.status}`, 'ReturnRequest', row.id);
     res.json(row);
   });
+  app.post('/api/orders/:id/transfer', requireAuth, async (req, res) => {
+    const payment = await Payment.findOneAndUpdate(
+      {
+        orderId: req.params.id,
+        userId: req.user.id,
+        method: 'bank_transfer',
+        status: 'pending',
+        transferReportedAt: null,
+      },
+      {
+        $set: {
+          transferReportedAt: new Date(),
+          senderName: z.string().trim().min(2).max(100).parse(req.body.senderName),
+        },
+      },
+      { new: true }
+    );
+    if (!payment)
+      return res.status(409).json({ error: 'Transfer sudah dilaporkan atau pesanan tidak menunggu.' });
+    await Order.updateOne(
+      { _id: payment.orderId },
+      { $set: { transferReportedAt: payment.transferReportedAt } }
+    );
+    await notifyAdmins('payment.reported', 'Pembeli melaporkan transfer. Periksa mutasi rekening.');
+    await audit(req.user.id, 'payment.transfer.reported', 'Payment', payment.id);
+    res.json(payment);
+  });
+  app.post(
+    '/api/admin/payments/:id/confirm',
+    requireAuth,
+    allow('admin', 'super_admin'),
+    async (req, res) => {
+      const payment = await Payment.findOne({ _id: req.params.id, method: 'bank_transfer' });
+      if (!payment) return res.status(404).json({ error: 'Transfer tidak ditemukan.' });
+      const result = await settlePayment({
+        orderId: payment.orderId,
+        paymentId: payment.id,
+        actorId: req.user.id,
+      });
+      if (!result) return res.status(404).json({ error: 'Pesanan tidak ditemukan.' });
+      if (result.conflict) return res.status(409).json({ error: result.conflict });
+      if (!result.duplicate) {
+        await announcePaid(result.order, 'Transfer Anda sudah diterima. Pesanan diproses.');
+        await audit(req.user.id, 'payment.transfer.confirmed', 'Payment', payment.id);
+      }
+      res.json(result);
+    }
+  );
+  app.post('/api/orders/:id/cancel', requireAuth, async (req, res) => {
+    const session = await mongoose.startSession();
+    let order;
+    try {
+      await session.withTransaction(async () => {
+        order = await Order.findOneAndUpdate(
+          {
+            _id: req.params.id,
+            paymentStatus: 'pending',
+            ...(isAdmin(req.user) ? {} : { userId: req.user.id, transferReportedAt: null }),
+          },
+          { $set: { status: 'cancelled', paymentStatus: 'cancelled', cancelledAt: new Date() } },
+          { new: true, session }
+        );
+        if (order)
+          await Payment.updateOne(
+            { _id: order.paymentId },
+            { $set: { status: 'cancelled' } },
+            { session }
+          );
+      });
+    } finally {
+      await session.endSession();
+    }
+    if (!order)
+      return res.status(409).json({ error: 'Pesanan ini sudah tidak dapat dibatalkan.' });
+    if (String(order.userId) !== req.user.id)
+      await notify(order.userId, 'order.cancelled', 'Pesanan Anda dibatalkan oleh toko.');
+    await audit(req.user.id, 'order.cancelled', 'Order', order.id);
+    res.json(order);
+  });
   app.post('/api/orders/:id/pay', requireAuth, async (req, res) => {
-    const result = await settleSandboxPayment({ orderId: req.params.id, userId: req.user.id });
+    if (!isDemo())
+      return res.status(403).json({ error: 'Pembayaran simulasi hanya tersedia pada mode demo.' });
+    if (await Payment.exists({ orderId: req.params.id, provider: 'manual' }))
+      return res.status(409).json({ error: 'Pesanan ini dibayar lewat transfer bank.' });
+    const result = await settlePayment({ orderId: req.params.id, userId: req.user.id });
     if (!result) return res.status(404).json({ error: 'Pesanan tidak ditemukan.' });
     if (result.conflict) return res.status(409).json({ error: result.conflict });
     if (!result.duplicate) {
-      await notify(
-        result.order.userId,
-        'order.paid',
-        'Pembayaran simulasi berhasil. Pesanan diproses.'
-      );
-      await Promise.all(
-        [...new Set(result.order.items.map((item) => String(item.sellerId)))].map((sellerId) =>
-          notify(
-            sellerId,
-            'order.paid.seller',
-            'Pesanan baru telah dibayar. Siapkan barang untuk diproses.'
-          )
-        )
-      );
+      await announcePaid(result.order, 'Pembayaran simulasi berhasil. Pesanan diproses.');
       await audit(req.user.id, 'payment.sandbox.paid', 'Order', result.order.id);
     }
     res.json(result);
   });
   app.post('/api/payments/webhook/sandbox', async (req, res) => {
+    if (!isDemo()) return res.status(404).json({ error: 'Endpoint tidak ditemukan.' });
     const secret = process.env.PAYMENT_WEBHOOK_SECRET;
     if (!secret || secret.length < 32)
       return res
@@ -406,7 +550,7 @@ export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
         status: z.literal('paid'),
       })
       .parse(req.body);
-    const result = await settleSandboxPayment({
+    const result = await settlePayment({
       orderId: event.orderId,
       paymentId: event.paymentId,
       eventId: event.eventId,
@@ -414,20 +558,7 @@ export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
     if (!result) return res.status(404).json({ error: 'Transaksi tidak ditemukan.' });
     if (result.conflict) return res.status(409).json({ error: result.conflict });
     if (result.order.paymentStatus === 'paid' && !result.duplicate) {
-      await notify(
-        result.order.userId,
-        'order.paid',
-        'Pembayaran simulasi terverifikasi. Pesanan diproses.'
-      );
-      await Promise.all(
-        [...new Set(result.order.items.map((item) => String(item.sellerId)))].map((sellerId) =>
-          notify(
-            sellerId,
-            'order.paid.seller',
-            'Pesanan baru telah dibayar. Siapkan barang untuk diproses.'
-          )
-        )
-      );
+      await announcePaid(result.order, 'Pembayaran simulasi terverifikasi. Pesanan diproses.');
       await audit('sandbox-webhook', 'payment.webhook.paid', 'Payment', result.payment.id);
     }
     res.json({

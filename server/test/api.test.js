@@ -173,10 +173,18 @@ test('servis berjalan sampai diserahkan, bergaransi, dan bisa diklaim', { skip }
     method: 'POST',
     body: { decision: 'approve' },
   });
-  for (const status of ['in_progress', 'quality_check', 'completed', 'delivered']) {
-    const step = await call(`/services/${id}/status`, { as: 'tech', method: 'PATCH', body: { status } });
-    assert.equal(step.status, 200, status);
-  }
+  const move = (status) =>
+    call(`/services/${id}/status`, { as: 'tech', method: 'PATCH', body: { status } });
+  for (const status of ['in_progress', 'quality_check', 'completed'])
+    assert.equal((await move(status)).status, 200, status);
+  const pay = (as, body) => call(`/services/${id}/payment`, { as, method: 'POST', body });
+  assert.equal((await move('delivered')).status, 409, 'belum dibayar');
+  assert.equal((await pay('customer', { method: 'cash', amount: 250000 })).status, 403);
+  assert.equal((await pay('tech2', { method: 'cash', amount: 250000 })).status, 404);
+  assert.equal((await pay('tech', { method: 'cash', amount: 1 })).status, 400);
+  assert.equal((await pay('tech', { method: 'cash', amount: 250000 })).status, 201);
+  assert.equal((await pay('tech', { method: 'cash', amount: 250000 })).status, 409);
+  assert.equal((await move('delivered')).status, 200);
   const detail = (await call(`/services/${id}`, { as: 'customer' })).body;
   assert.equal(detail.warranty.daysSnapshot, 30);
   const claim = await call(`/services/${id}/warranty-claims`, {
@@ -246,6 +254,151 @@ test('checkout ganda hanya membuat satu pesanan; pengiriman menunggu pembayaran'
   });
   assert.equal(refund.body.order.paymentStatus, 'refunded');
   assert.equal((await call('/payouts/balance', { as: 'seller' })).body.available, 0);
+  const restocked = (await call('/products')).body.find((p) => p.sku === 'TP-X1-G8');
+  assert.equal(restocked.stock, laptop.stock);
+});
+
+test('transfer bank: dikonfirmasi admin, retur direfund sebagian, saldo dicairkan', { skip }, async () => {
+  const post = (path, as, body = {}) => call(path, { as, method: 'POST', body });
+  const patch = (path, as, body) => call(path, { as, method: 'PATCH', body });
+  const battery = (await call('/products')).body.find((p) => p.sku === 'BAT-IP12');
+  await post('/cart', 'customer', { productId: battery._id, quantity: 2 });
+  const order = {
+    address: 'Jl. Sudirman 1, Padang',
+    shippingChoice: 'manual',
+    paymentMethod: 'bank_transfer',
+  };
+  assert.equal((await post('/checkout', 'customer', order)).status, 409, 'rekening belum diatur');
+  await patch('/admin/settings', 'admin', { bankAccountNumber: '1234567890', commissionRate: 0.1 });
+  const { order: made, payment, shipment } = (await post('/checkout', 'customer', order)).body;
+  assert.equal(payment.simulation, false);
+  assert.equal((await post(`/orders/${made._id}/pay`, 'customer')).status, 409);
+  assert.equal((await post(`/admin/payments/${payment._id}/confirm`, 'customer')).status, 403);
+  assert.equal(
+    (await post(`/orders/${made._id}/transfer`, 'customer', { senderName: 'Rani' })).status,
+    200
+  );
+  assert.equal((await post(`/orders/${made._id}/cancel`, 'customer')).status, 409);
+  const paid = await Promise.all(
+    [1, 2].map(() => post(`/admin/payments/${payment._id}/confirm`, 'admin'))
+  );
+  assert.ok(paid.some((r) => r.body.order?.paymentStatus === 'paid'));
+  const available = async () => (await call('/payouts/balance', { as: 'seller' })).body.available;
+  assert.equal(await available(), battery.price * 2 * 0.9);
+
+  await patch(`/shipments/${shipment._id}`, 'seller', { status: 'delivered' });
+  const wanted = await post(`/orders/${made._id}/returns`, 'customer', {
+    productId: battery._id,
+    quantity: 1,
+    reason: 'Satu baterai cepat panas',
+  });
+  const refund = () =>
+    post(`/admin/payments/${payment._id}/refund`, 'admin', {
+      reason: 'Retur disetujui',
+      returnId: wanted.body._id,
+    });
+  assert.equal((await refund()).status, 409, 'retur belum disetujui');
+  await patch(`/returns/${wanted.body._id}`, 'seller', {
+    decision: 'approved',
+    reason: 'Barang cacat',
+  });
+  assert.equal((await refund()).body.amount, battery.price);
+  assert.equal((await refund()).status, 409, 'tidak bisa dua kali');
+  assert.equal(await available(), battery.price * 0.9);
+  const stock = (await call('/products')).body.find((p) => p.sku === 'BAT-IP12').stock;
+  assert.equal(stock, battery.stock - 1);
+
+  const payout = await post('/payouts', 'seller', {
+    amount: await available(),
+    destination: 'BCA 111 a.n. Toko',
+  });
+  assert.equal(payout.body.status, 'requested');
+  assert.equal(await available(), 0);
+  await patch(`/admin/payouts/${payout.body._id}`, 'admin', { status: 'rejected', note: 'Salah rekening' });
+  assert.equal(await available(), battery.price * 0.9);
+});
+
+test('pesanan yang belum dibayar dapat dibatalkan pembelinya', { skip }, async () => {
+  const product = (await call('/products')).body.find((p) => p.sku === 'BAT-IP12');
+  await call('/cart', { as: 'customer', method: 'POST', body: { productId: product._id, quantity: 1 } });
+  const { order } = (
+    await call('/checkout', {
+      as: 'customer',
+      method: 'POST',
+      body: { address: 'Jl. Sudirman 1, Padang', shippingChoice: 'manual' },
+    })
+  ).body;
+  const cancel = (as) => call(`/orders/${order._id}/cancel`, { as, method: 'POST', body: {} });
+  assert.equal((await cancel('seller')).status, 409);
+  assert.equal((await cancel('customer')).body.status, 'cancelled');
+  assert.equal(
+    (await call(`/orders/${order._id}/pay`, { as: 'customer', method: 'POST', body: {} })).status,
+    409
+  );
+});
+
+test('toko sungguhan menolak pembayaran, webhook, dan ongkir simulasi', { skip }, async () => {
+  const product = (await call('/products')).body.find((p) => p.sku === 'BAT-IP12');
+  await call('/cart', { as: 'customer', method: 'POST', body: { productId: product._id, quantity: 1 } });
+  process.env.NODE_ENV = 'production';
+  try {
+    const checkout = (extra) =>
+      call('/checkout', {
+        as: 'customer',
+        method: 'POST',
+        body: { address: 'Jl. Sudirman 1, Padang', shippingChoice: 'manual', ...extra },
+      });
+    assert.equal((await checkout({ paymentMethod: 'sandbox_card' })).status, 400);
+    assert.equal((await checkout({ shippingChoice: 'automatic' })).status, 400);
+    const { order } = (await checkout()).body;
+    assert.equal(
+      (await call(`/orders/${order._id}/pay`, { as: 'customer', method: 'POST', body: {} })).status,
+      403
+    );
+    assert.equal(
+      (await call('/payments/webhook/sandbox', { method: 'POST', body: {} })).status,
+      404
+    );
+    assert.equal((await call('/meta')).body.mode, 'production');
+  } finally {
+    delete process.env.NODE_ENV;
+  }
+});
+
+test('foto produk disajikan terpisah dari daftar dan ditolak bila palsu', { skip }, async () => {
+  const product = (await call('/seller/products', { as: 'seller' })).body[0];
+  const save = (photo) =>
+    call(`/products/${product._id}`, { as: 'seller', method: 'PATCH', body: { photo } });
+  assert.equal((await save('data:image/png;base64,AAAA')).status, 400);
+  const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), Buffer.alloc(500)]);
+  const saved = await save(`data:image/png;base64,${png.toString('base64')}`);
+  assert.ok(saved.body.photoVersion);
+  assert.equal(saved.body.photo, undefined);
+  const photo = await fetch(`${origin}/api/products/${product._id}/photo`);
+  assert.equal(photo.headers.get('content-type'), 'image/png');
+  assert.equal((await photo.arrayBuffer()).byteLength, png.length);
+});
+
+test('sengketa yang ditutup mengembalikan tiket ke tahap sebelumnya', { skip }, async () => {
+  const made = await call('/services', {
+    as: 'customer',
+    method: 'POST',
+    body: ticket({ preferredTechnicianId: ids.tech }),
+  });
+  const id = made.body.request._id;
+  await call(`/services/${id}/assign`, { as: 'tech', method: 'POST', body: {} });
+  await call(`/services/${id}/status`, {
+    as: 'customer',
+    method: 'PATCH',
+    body: { status: 'disputed', note: 'Teknisi tidak merespons' },
+  });
+  const dispute = (await call('/admin/disputes', { as: 'admin' })).body.find((d) => d.contextId === id);
+  await call(`/admin/disputes/${dispute._id}`, {
+    as: 'admin',
+    method: 'PATCH',
+    body: { status: 'resolved', resolution: 'Teknisi sudah menghubungi pelanggan' },
+  });
+  assert.equal((await call(`/services/${id}`, { as: 'customer' })).body.request.status, 'confirmed');
 });
 
 test('produk yang diarsipkan tidak bisa di-checkout', { skip }, async () => {

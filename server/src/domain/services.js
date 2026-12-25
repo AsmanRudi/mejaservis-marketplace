@@ -34,6 +34,7 @@ import {
   canStartPaidRepair,
   canAssignTechnician,
 } from './shared.js';
+import { photoUrl, savePhoto } from '../storage.js';
 export function registerServiceRoutes(app, { requireAuth, allow }) {
   app.get('/api/services/categories', async (_req, res) =>
     res.json(await ServiceCategory.find({ active: true }).sort({ name: 1 }))
@@ -164,6 +165,9 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
       technicianId = ranked[0]?.p.userId || null;
     }
     const made = [];
+    const media = body.businessRequest
+      ? []
+      : await Promise.all(body.media.map((photo) => savePhoto(photo, 'servis')));
     const businessProfile = body.businessRequest ? await findBusinessProfile(req.user.id) : null;
     if (body.businessRequest && !businessProfile)
       return res
@@ -204,7 +208,7 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
         ...d,
         customerId: req.user.id,
         businessId: body.businessRequest ? businessProfile.id : null,
-        media: body.businessRequest ? [] : body.media,
+        media,
         technicianId,
         method: body.method,
         scheduledAt: body.scheduledAt ? new Date(body.scheduledAt) : undefined,
@@ -251,8 +255,9 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
       WarrantyClaim.find({ requestId: row.id }).sort({ createdAt: -1 }),
       ServiceReview.findOne({ requestId: row.id }),
     ]);
+    const [request] = await serviceRows([row]);
     res.json({
-      request: (await serviceRows([row]))[0],
+      request: { ...request, media: (request.media || []).map(photoUrl) },
       diagnoses,
       quotes,
       activity: row.activity || [],
@@ -464,6 +469,42 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
     );
     res.json({ request: row, quote });
   });
+  app.post(
+    '/api/services/:id/payment',
+    requireAuth,
+    allow('technician_internal', 'technician_partner', 'admin', 'super_admin'),
+    async (req, res) => {
+      const row = await ServiceRequest.findById(req.params.id);
+      const admin = req.user.roles.some((role) => ['admin', 'super_admin'].includes(role));
+      if (!row || (!admin && String(row.technicianId) !== req.user.id))
+        return res.status(404).json({ error: 'Tiket teknisi tidak ditemukan.' });
+      if (!['in_progress', 'quality_check', 'completed'].includes(row.status))
+        return res.status(409).json({ error: 'Pembayaran dicatat setelah pengerjaan dimulai.' });
+      if (row.payment) return res.status(409).json({ error: 'Pembayaran sudah dicatat.' });
+      const b = z
+        .object({
+          method: z.enum(['cash', 'transfer', 'qris']),
+          amount: money,
+          note: z.string().trim().max(300).default(''),
+        })
+        .strict()
+        .parse(req.body);
+      const quote = await ServiceQuote.findById(row.approvedQuoteId);
+      if (b.amount !== quote?.total && b.note.length < 5)
+        return res
+          .status(400)
+          .json({ error: 'Jumlah berbeda dari penawaran. Tuliskan alasannya pada catatan.' });
+      setFields(row, { payment: { ...b, receivedBy: req.user.id, at: new Date() } });
+      logActivity(row, req.user.id, 'payment', `Pembayaran Rp${b.amount.toLocaleString('id-ID')} dicatat.`);
+      await row.save();
+      await notify(row.customerId, 'service.paid', 'Pembayaran servis Anda sudah dicatat.');
+      await audit(req.user.id, 'service.payment.recorded', 'ServiceRequest', row.id, {
+        amount: b.amount,
+        method: b.method,
+      });
+      res.status(201).json(row);
+    }
+  );
   app.patch('/api/services/:id/status', requireAuth, async (req, res) => {
     const row = await ServiceRequest.findById(req.params.id);
     if (!row) return res.status(404).json({ error: 'Tiket tidak ditemukan.' });
@@ -506,11 +547,19 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
       return res
         .status(409)
         .json({ error: 'Penawaran yang disetujui pelanggan diperlukan sebelum pengerjaan.' });
+    if (status === 'delivered' && !row.payment) {
+      const quote = await ServiceQuote.findById(row.approvedQuoteId);
+      if (quote?.total > 0)
+        return res
+          .status(409)
+          .json({ error: 'Catat pembayaran servis sebelum perangkat diserahkan.' });
+    }
     setFields(row, { status });
     logActivity(row, req.user.id, status, note || `Status diperbarui menjadi ${statusLabels[status]}.`);
     await row.save();
     await notify(row.customerId, 'service.status', `Status servis sekarang: ${statusLabels[status]}.`);
     if (status === 'delivered') {
+      await TechnicianProfile.updateOne({ userId: row.technicianId }, { $inc: { jobsDone: 1 } });
       const quote = await ServiceQuote.findById(row.approvedQuoteId);
       const days = row.warrantySnapshot?.days ?? quote?.warrantyDays ?? 30;
       if (days > 0)

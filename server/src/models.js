@@ -126,7 +126,7 @@ const returnRequestSchema = new Schema(
     userId: { type: Schema.Types.ObjectId, required: true },
     quantity: { type: Number, min: 1, required: true },
     reason: { type: String, required: true, maxlength: 1000 },
-    status: { type: String, enum: ['requested', 'approved', 'rejected'], default: 'requested' },
+    status: { type: String, enum: ['requested', 'approved', 'rejected', 'refunded'], default: 'requested' },
     decisionReason: { type: String, maxlength: 500 },
     reviewedBy: { type: Schema.Types.ObjectId, default: null },
     reviewedAt: { type: Date, default: null },

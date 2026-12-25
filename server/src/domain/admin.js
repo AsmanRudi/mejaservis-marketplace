@@ -20,6 +20,7 @@ const {
   Dispute,
   AuditLog,
   ServiceReview,
+  ReturnRequest,
   Config,
 } = db;
 import {
@@ -32,7 +33,13 @@ import {
   setFields,
   accountsById,
   decisionLabels,
+  isDemo,
+  isValidServiceImage,
+  logActivity,
+  serviceSteps,
+  storeFields,
 } from './shared.js';
+import { decodePhoto } from '../storage.js';
 import { normalizeWhatsAppNumber, sendWhatsAppNotification, whatsappConfig } from './whatsapp.js';
 export function registerAdminRoutes(app, { requireAuth, allow }) {
   app.get('/api/notifications', requireAuth, async (req, res) =>
@@ -253,7 +260,7 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
     }
   );
   app.get('/api/admin/overview', requireAuth, allow('admin', 'super_admin'), async (_req, res) => {
-    const [users, requests, orders, applications, disputes, products, claims, revenue, settings] =
+    const [users, requests, orders, applications, disputes, products, claims, revenue, settings, serviceRevenue] =
       await Promise.all([
         Account.countDocuments(),
         ServiceRequest.countDocuments(),
@@ -264,9 +271,18 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
         WarrantyClaim.countDocuments({ status: 'open' }),
         Payment.aggregate([
           { $match: { status: 'paid' } },
-          { $group: { _id: null, total: { $sum: '$amount' } } },
+          {
+            $group: {
+              _id: null,
+              total: { $sum: { $subtract: ['$amount', { $ifNull: ['$refundedAmount', 0] }] } },
+            },
+          },
         ]),
-        Config.findOne({ key: 'platform' }),
+        Config.findOne({ key: 'platform' }).select('-value.logo').lean(),
+        ServiceRequest.aggregate([
+          { $match: { 'payment.amount': { $gt: 0 } } },
+          { $group: { _id: null, total: { $sum: '$payment.amount' } } },
+        ]),
       ]);
     res.json({
       users,
@@ -276,14 +292,15 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
       openDisputes: disputes,
       activeProducts: products,
       openWarrantyClaims: claims,
-      sandboxVolume: revenue[0]?.total || 0,
+      orderRevenue: revenue[0]?.total || 0,
+      serviceRevenue: serviceRevenue[0]?.total || 0,
       settings: {
         commissionRate: 0.1,
         warrantyDefaults: { phone: 30, laptop: 30 },
         diagnosisFee: 0,
         visitFee: 0,
         cancellationPolicy: 'Sebelum konfirmasi teknisi',
-        refundPolicy: 'Ditinjau admin secara simulasi',
+        refundPolicy: 'Ditinjau admin',
         ...settings?.value,
       },
     });
@@ -318,7 +335,7 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
       services,
       orders,
       payments,
-      sandboxCommission: commissions[0]?.total || 0,
+      commission: commissions[0]?.total || 0,
       openClaims,
       openDisputes,
       failedWhatsApp,
@@ -332,6 +349,12 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
       })),
     });
   });
+  app.get('/api/store/logo', async (_req, res) => {
+    const logo = (await Config.findOne({ key: 'platform' }))?.value?.logo;
+    if (!logo) return res.status(404).json({ error: 'Logo belum diatur.' });
+    const { type, bytes } = decodePhoto(logo);
+    res.set('Cache-Control', 'public, max-age=31536000, immutable').type(type).send(bytes);
+  });
   app.patch('/api/admin/settings', requireAuth, allow('admin', 'super_admin'), async (req, res) => {
     const b = z
       .object({
@@ -344,16 +367,26 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
         returnPolicy: z.string().max(800).optional(),
         returnWindowDays: z.number().int().min(1).max(60).optional(),
         slaHours: z.number().int().min(1).max(720).optional(),
+        ...Object.fromEntries(
+          storeFields.map((key) => [key, z.string().trim().max(200).optional()])
+        ),
+        logo: z
+          .string()
+          .max(280000)
+          .refine(isValidServiceImage, 'Logo tidak valid atau lebih dari 200 KB')
+          .optional(),
       })
       .strict()
       .parse(req.body);
+    if (b.logo) b.logoVersion = Date.now();
     const cfg = await Config.findOneAndUpdate(
       { key: 'platform' },
       { $set: Object.fromEntries(Object.entries(b).map(([key, value]) => [`value.${key}`, value])) },
       { upsert: true, new: true }
     );
     await audit(req.user.id, 'admin.settings.updated', 'Config', cfg.id);
-    res.json(cfg.value);
+    const { logo: _logo, ...value } = cfg.value;
+    res.json(value);
   });
   app.get(
     '/api/admin/service-categories',
@@ -595,6 +628,20 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
         { new: true }
       );
       if (!d) return res.status(404).json({ error: 'Sengketa tidak ditemukan.' });
+      if (['resolved', 'rejected'].includes(b.status) && d.contextType === 'service') {
+        const ticket = await ServiceRequest.findOne({ _id: d.contextId, status: 'disputed' });
+        if (ticket) {
+          // Tiket kembali ke tahap terakhir sebelum sengketa agar pengerjaan dapat dilanjutkan.
+          const status =
+            (ticket.activity || []).findLast((entry) => serviceSteps.includes(entry.event))?.event ||
+            'requested';
+          setFields(ticket, { status });
+          logActivity(ticket, req.user.id, status, `Sengketa ditutup. ${b.resolution || ''}`.trim());
+          await ticket.save();
+          for (const userId of [ticket.customerId, ticket.technicianId])
+            await notify(userId, 'dispute.closed', 'Sengketa servis sudah ditutup admin.');
+        }
+      }
       await audit(req.user.id, 'dispute.updated', 'Dispute', d.id);
       res.json(d);
     }
@@ -612,7 +659,7 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
     async (req, res) => {
       const entries = await LedgerEntry.find({
         userId: req.user.id,
-        type: 'sale_pending',
+        type: { $in: ['sale_pending', 'sale_reversal'] },
         payoutId: null,
       }).select('net');
       const available = entries.reduce((sum, entry) => sum + entry.net, 0);
@@ -627,22 +674,24 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
     requireAuth,
     allow('seller', 'technician_internal', 'technician_partner'),
     async (req, res) => {
-      const amount = money.min(1).parse(req.body.amount);
+      const { amount, destination } = z
+        .object({ amount: money.min(1), destination: z.string().trim().min(5).max(160) })
+        .parse(req.body);
       const session = await mongoose.startSession();
       let payout;
       try {
         await session.withTransaction(async () => {
           const entries = await LedgerEntry.find({
             userId: req.user.id,
-            type: 'sale_pending',
+            type: { $in: ['sale_pending', 'sale_reversal'] },
             payoutId: null,
           }).session(session);
           const balance = entries.reduce((sum, entry) => sum + entry.net, 0);
           if (balance <= 0 || amount > balance)
-            throw Object.assign(new Error('Saldo simulasi tidak mencukupi.'), { status: 409 });
+            throw Object.assign(new Error('Saldo tidak mencukupi.'), { status: 409 });
           if (amount !== balance)
             throw Object.assign(
-              new Error('Demo payout hanya mencairkan seluruh saldo yang tersedia.'),
+              new Error('Pencairan harus sebesar seluruh saldo yang tersedia.'),
               { status: 400 }
             );
           [payout] = await PayoutRequest.create(
@@ -650,9 +699,9 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
               {
                 userId: req.user.id,
                 amount: balance,
-                status: 'simulated',
-                simulation: true,
-                label: 'SIMULASI — tidak memindahkan dana nyata',
+                destination,
+                status: 'requested',
+                simulation: isDemo(),
               },
             ],
             { session }
@@ -675,15 +724,55 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
       } catch (error) {
         return res
           .status(error.status || 409)
-          .json({ error: error.status ? error.message : 'Payout simulasi gagal diproses.' });
+          .json({ error: error.status ? error.message : 'Permintaan pencairan gagal diproses.' });
       } finally {
         await session.endSession();
       }
-      await audit(req.user.id, 'payout.simulated', 'PayoutRequest', payout.id, {
+      await notifyAdmins('payout.requested', 'Ada permintaan pencairan saldo yang perlu ditransfer.');
+      await audit(req.user.id, 'payout.requested', 'PayoutRequest', payout.id, {
         amount: payout.amount,
-        simulation: true,
       });
       res.status(201).json(payout);
+    }
+  );
+  app.patch(
+    '/api/admin/payouts/:id',
+    requireAuth,
+    allow('admin', 'super_admin'),
+    async (req, res) => {
+      const b = z
+        .object({ status: z.enum(['paid', 'rejected']), note: z.string().trim().min(3).max(300) })
+        .strict()
+        .parse(req.body);
+      const session = await mongoose.startSession();
+      let payout;
+      try {
+        await session.withTransaction(async () => {
+          payout = await PayoutRequest.findOneAndUpdate(
+            { _id: req.params.id, status: 'requested' },
+            { $set: { ...b, reviewedBy: req.user.id, reviewedAt: new Date() } },
+            { new: true, session }
+          );
+          if (payout && b.status === 'rejected')
+            await LedgerEntry.updateMany(
+              { payoutId: payout._id },
+              { $set: { payoutId: null } },
+              { session }
+            );
+        });
+      } finally {
+        await session.endSession();
+      }
+      if (!payout) return res.status(409).json({ error: 'Pencairan sudah ditangani.' });
+      await notify(
+        payout.userId,
+        'payout.updated',
+        b.status === 'paid'
+          ? 'Pencairan saldo sudah ditransfer.'
+          : `Pencairan saldo ditolak. ${b.note}`
+      );
+      await audit(req.user.id, `payout.${b.status}`, 'PayoutRequest', payout.id);
+      res.json(payout);
     }
   );
   app.get('/api/admin/payments', requireAuth, allow('admin', 'super_admin'), async (_req, res) =>
@@ -694,10 +783,15 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
     requireAuth,
     allow('admin', 'super_admin'),
     async (req, res) => {
-      const { reason } = z
-        .object({ reason: z.string().trim().min(5).max(500) })
+      const { reason, restock, returnId } = z
+        .object({
+          reason: z.string().trim().min(5).max(500),
+          restock: z.boolean().default(true),
+          returnId: z.string().regex(/^[a-f0-9]{24}$/i).optional(),
+        })
         .strict()
         .parse(req.body);
+      const fail = (message) => Object.assign(new Error(message), { status: 409 });
       const session = await mongoose.startSession();
       let result;
       try {
@@ -705,52 +799,84 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
           const payment = await Payment.findOne({ _id: req.params.id, status: 'paid' }).session(
             session
           );
-          if (!payment)
-            throw Object.assign(new Error('Transaksi belum dapat direfund.'), { status: 409 });
+          if (!payment) throw fail('Transaksi belum dapat direfund.');
           const order = await Order.findById(payment.orderId).session(session);
           if (!order || order.paymentStatus !== 'paid')
-            throw Object.assign(new Error('Pesanan tidak tersedia untuk refund.'), { status: 409 });
-          const ledger = await LedgerEntry.find({
-            orderId: order.id,
-            type: 'sale_pending',
-          }).session(session);
-          if (ledger.some((entry) => entry.payoutId))
-            throw Object.assign(
-              new Error('Refund ditolak karena saldo pesanan sudah masuk ke payout simulasi.'),
-              { status: 409 }
+            throw fail('Pesanan tidak tersedia untuk refund.');
+          let items = order.items;
+          if (returnId) {
+            const returned = await ReturnRequest.findOneAndUpdate(
+              { _id: returnId, orderId: order.id, status: 'approved' },
+              { $set: { status: 'refunded' } },
+              { new: true, session }
             );
-          await LedgerEntry.deleteMany(
-            { _id: { $in: ledger.map((entry) => entry._id) } },
-            { session }
-          );
+            if (!returned) throw fail('Retur belum disetujui atau sudah direfund.');
+            const item = items.find((row) => String(row.productId) === String(returned.productId));
+            items = [{ ...item, quantity: returned.quantity }];
+          } else if (payment.refundedAmount)
+            throw fail('Sebagian pesanan sudah direfund lewat retur. Lanjutkan lewat retur.');
+          // Catatan pembalik, bukan penghapusan, supaya riwayat saldo tetap dapat ditelusuri.
+          for (const item of items) {
+            const gross = item.unitPrice * item.quantity;
+            const commission = Math.round(gross * order.commissionRateSnapshot);
+            await LedgerEntry.create(
+              [
+                {
+                  userId: item.sellerId,
+                  orderId: order.id,
+                  type: 'sale_reversal',
+                  gross: -gross,
+                  commission: -commission,
+                  net: commission - gross,
+                  payoutId: null,
+                  simulation: payment.simulation === true,
+                },
+              ],
+              { session }
+            );
+            if (restock)
+              await Product.updateOne(
+                { _id: item.productId },
+                { $inc: { stock: item.quantity } },
+                { session }
+              );
+          }
+          const amount = returnId
+            ? items.reduce((sum, item) => sum + item.unitPrice * item.quantity, 0)
+            : payment.amount;
           setFields(payment, {
-            status: 'refunded',
+            refundedAmount: (payment.refundedAmount || 0) + amount,
             refundedAt: new Date(),
             refundReason: reason,
-            simulation: true,
+            ...(returnId ? {} : { status: 'refunded' }),
           });
           await payment.save({ session });
           setFields(order, {
-            paymentStatus: 'refunded',
-            status: 'refunded',
+            refundedAmount: payment.refundedAmount,
             refundedAt: new Date(),
             refundReason: reason,
+            ...(returnId ? {} : { paymentStatus: 'refunded', status: 'refunded' }),
           });
           await order.save({ session });
-          result = { payment, order };
+          result = { payment, order, amount };
         });
       } catch (error) {
         return res
           .status(error.status || 409)
-          .json({ error: error.status ? error.message : 'Refund simulasi gagal diproses.' });
+          .json({ error: error.status ? error.message : 'Refund gagal diproses.' });
       } finally {
         await session.endSession();
       }
-      await audit(req.user.id, 'payment.refund.simulated', 'Payment', result.payment.id, {
+      await notify(
+        result.order.userId,
+        'order.refunded',
+        `Refund Rp${result.amount.toLocaleString('id-ID')} dicatat toko. ${reason}`
+      );
+      await audit(req.user.id, 'payment.refunded', 'Payment', result.payment.id, {
         reason,
-        simulation: true,
+        amount: result.amount,
       });
-      res.json({ ...result, label: 'SIMULASI — tidak memindahkan dana nyata' });
+      res.json(result);
     }
   );
 }

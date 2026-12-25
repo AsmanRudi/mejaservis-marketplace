@@ -120,6 +120,24 @@ export async function serviceRows(rows) {
     technician: technicians.get(String(row.technicianId)) || null,
   }));
 }
+// Identitas toko yang boleh dilihat pengunjung. Diatur admin, berbeda untuk tiap toko.
+export const storeFields = [
+  'storeName',
+  'contactPhone',
+  'contactEmail',
+  'contactAddress',
+  'openHours',
+  'bankName',
+  'bankAccountNumber',
+  'bankAccountHolder',
+];
+export async function publicStore() {
+  const value = (await Config.findOne({ key: 'platform' }).lean())?.value || {};
+  return {
+    ...Object.fromEntries(storeFields.map((key) => [key, value[key] || ''])),
+    logoVersion: value.logoVersion || null,
+  };
+}
 export const money = z.number().finite().min(0).max(1000000000);
 export function setFields(document, values) {
   document.set(values);
@@ -128,7 +146,7 @@ export function setFields(document, values) {
     if (!document.schema.path(key)) document[key] = document.get(key);
   return document;
 }
-export async function settleSandboxPayment({ orderId, paymentId, userId, eventId }) {
+export async function settlePayment({ orderId, paymentId, userId, eventId, actorId }) {
   const session = await mongoose.startSession();
   let result = null;
   try {
@@ -177,7 +195,7 @@ export async function settleSandboxPayment({ orderId, paymentId, userId, eventId
           throw Object.assign(new Error('ROLLBACK_STOCK'), { rollback: true });
         }
       }
-      setFields(payment, { status: 'paid', sandboxConfirmed: true, paidAt: new Date() });
+      setFields(payment, { status: 'paid', paidAt: new Date(), ...(actorId ? { confirmedBy: actorId } : {}) });
       await payment.save({ session });
       setFields(order, { paymentStatus: 'paid', status: 'processing' });
       await order.save({ session });
@@ -206,7 +224,7 @@ export async function settleSandboxPayment({ orderId, paymentId, userId, eventId
               gross,
               commission: Math.round(gross * order.commissionRateSnapshot),
               net: gross - Math.round(gross * order.commissionRateSnapshot),
-              simulation: true,
+              simulation: payment.simulation === true,
             },
           ],
           { session }
@@ -304,9 +322,9 @@ export async function notifyAdmins(type, text) {
 }
 
 export const shippingAdapter = {
-  async quote({ products, address }) {
+  async quote({ products, quantities = [], address }) {
     const weight = products.reduce(
-      (s, p) => s + (p.category.toLowerCase().includes('laptop') ? 2 : 0.4),
+      (s, p, i) => s + (p.category.toLowerCase().includes('laptop') ? 2 : 0.4) * (quantities[i] || 1),
       0
     );
     const city = /padang/i.test(address) ? 0 : 9000;
@@ -331,7 +349,7 @@ export const shippingAdapter = {
     };
   },
 };
-export async function createSandboxPayment(order, method, session) {
+export async function createPayment(order, method, session) {
   const [payment] = await Payment.create(
     [
       {
@@ -339,11 +357,11 @@ export async function createSandboxPayment(order, method, session) {
         userId: order.userId,
         amount: order.total,
         currency: 'IDR',
-        provider: 'sandbox',
+        provider: method === 'bank_transfer' ? 'manual' : 'sandbox',
         method,
         status: 'pending',
-        simulation: true,
-        idempotencyKey: `sandbox-${order.id}`,
+        simulation: method !== 'bank_transfer',
+        idempotencyKey: `payment-${order.id}`,
       },
     ],
     { session }

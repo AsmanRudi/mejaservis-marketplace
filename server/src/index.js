@@ -6,6 +6,7 @@ import rateLimit from 'express-rate-limit';
 import mongoose from 'mongoose';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
+import path from 'node:path';
 import { Server as SocketServer } from 'socket.io';
 import jwt from 'jsonwebtoken';
 import { ZodError } from 'zod';
@@ -32,7 +33,13 @@ const corsOptions = {
 };
 export const io = server ? new SocketServer(server, { cors: corsOptions }) : null;
 if (io) setRealtime(io);
-app.use(helmet({ crossOriginResourcePolicy: { policy: 'cross-origin' } }));
+app.use(
+  helmet({
+    crossOriginResourcePolicy: { policy: 'cross-origin' },
+    // Foto dari R2 dimuat lewat alamat https bertanda tangan.
+    contentSecurityPolicy: { directives: { 'img-src': ["'self'", 'data:', 'blob:', 'https:'] } },
+  })
+);
 app.use(cors(corsOptions));
 app.use('/api', (req, res, next) => {
   req.requestId = randomUUID();
@@ -159,6 +166,8 @@ registerRoutes(app, { requireAuth, allow });
 app.use('/api', (req, res) =>
   res.status(404).json({ error: 'Endpoint API tidak ditemukan.', requestId: req.requestId })
 );
+// Satu proses per toko dapat sekaligus menyajikan situsnya: isi CLIENT_DIST dengan folder client/dist.
+if (process.env.CLIENT_DIST) app.use(express.static(path.resolve(process.env.CLIENT_DIST)));
 app.use((err, req, res, _next) => {
   const inputError =
     err instanceof ZodError || err.type === 'entity.parse.failed' || err.name === 'CastError';
