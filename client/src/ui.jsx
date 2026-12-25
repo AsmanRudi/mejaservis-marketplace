@@ -1,177 +1,379 @@
-import { useEffect } from 'react';
-import { ArrowRight, ArrowUpRight, Box, ChevronRight, PackageCheck, Smartphone } from 'lucide-react';
-import { money, methods, statuses, paymentLabels } from './lib.js';
+import { Component, createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
+import {
+  ArrowRight,
+  BatteryCharging,
+  Box,
+  ChevronRight,
+  Laptop,
+  Package,
+  Plug,
+  Smartphone,
+  X,
+} from 'lucide-react';
+import { API, money, date, methods, statuses, paymentLabels, reviewLabels, shortId } from './lib.js';
+
+export const StoreContext = createContext({});
 
 export function BrandLockup() {
+  const store = useContext(StoreContext);
   return (
-    <span className="brand-lockup">
-      <img className="brand-mark" src="/mejaservis-mark.svg" alt="" aria-hidden="true" />
-      <span className="brand-name">
-        Meja<span>Servis</span>
-      </span>
+    <span className="brand">
+      <img
+        src={
+          store.logoVersion ? `${API}/store/logo?v=${store.logoVersion}` : '/mejaservis-mark.svg'
+        }
+        alt=""
+      />
+      <span>{store.storeName || 'MejaServis'}</span>
     </span>
   );
 }
 
-export function Modal({ children, onClose }) {
+export function Modal({ children, onClose, label = 'Dialog', wide }) {
+  const ref = useRef(null);
   useEffect(() => {
-    const onKey = (e) => e.key === 'Escape' && onClose();
-    document.addEventListener('keydown', onKey);
-    document.body.style.overflow = 'hidden';
-    return () => {
-      document.removeEventListener('keydown', onKey);
-      document.body.style.overflow = '';
-    };
-  }, [onClose]);
+    const dialog = ref.current;
+    dialog.showModal();
+    return () => dialog.close();
+  }, []);
   return (
-    <div className="modal-backdrop" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div className="modal-panel" role="dialog" aria-modal="true">
+    <dialog
+      ref={ref}
+      className={wide ? 'modal modal-wide' : 'modal'}
+      aria-label={label}
+      onCancel={(e) => {
+        // Pemilih berkas juga mengirim "cancel"; hanya Esc pada dialog yang menutupnya.
+        if (e.target !== e.currentTarget) return;
+        e.preventDefault();
+        onClose();
+      }}
+      onMouseDown={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div className="modal-body">
+        <button className="modal-close" type="button" aria-label="Tutup" onClick={onClose}>
+          <X size={22} />
+        </button>
         {children}
       </div>
+    </dialog>
+  );
+}
+
+let openAsk = null;
+// Pengganti prompt() dan confirm(): mengembalikan isian, atau null bila dibatalkan.
+export const ask = (options) => new Promise((resolve) => openAsk({ ...options, resolve }));
+export function AskHost() {
+  const [request, setRequest] = useState(null);
+  const [values, setValues] = useState({});
+  openAsk = (next) => {
+    setValues(Object.fromEntries((next.fields || []).map((f) => [f.name, f.value ?? ''])));
+    setRequest(next);
+  };
+  if (!request) return null;
+  const finish = (result) => {
+    request.resolve(result);
+    setRequest(null);
+  };
+  return (
+    <Modal onClose={() => finish(null)} label={request.title}>
+      <form
+        className="stack"
+        onSubmit={(e) => {
+          e.preventDefault();
+          finish(values);
+        }}
+      >
+        <div>
+          <h2>{request.title}</h2>
+          {request.text && <p>{request.text}</p>}
+        </div>
+        {(request.fields || []).map(({ name, value: _value, ...field }) => (
+          <Field
+            key={name}
+            {...field}
+            value={values[name]}
+            onChange={(value) => setValues((old) => ({ ...old, [name]: value }))}
+          />
+        ))}
+        <div className="actions">
+          <button className={`btn ${request.danger ? 'btn-danger' : 'btn-primary'}`}>
+            {request.confirm || 'Simpan'}
+          </button>
+          <button type="button" className="btn" onClick={() => finish(null)}>
+            Batal
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+}
+
+export function Toast({ message }) {
+  const ref = useRef(null);
+  // Popover berada di lapisan teratas, jadi pesan tetap terlihat di atas dialog.
+  useEffect(() => {
+    ref.current.hidePopover?.();
+    if (message) ref.current.showPopover?.();
+  }, [message]);
+  return (
+    <div ref={ref} popover="manual" className="toast" role="status">
+      {message}
     </div>
   );
 }
 
-export function Field({
-  label,
-  value,
-  onChange,
-  type = 'text',
-  placeholder = '',
-  required = false,
-  minLength,
-  maxLength,
-  children,
-  ...rest
-}) {
-  return (
-    <label className="field-label">
-      {label}
-      {children || (
+export class ErrorBoundary extends Component {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="page">
+        <Empty
+          title="Halaman ini gagal ditampilkan"
+          text="Data Anda tetap aman. Muat ulang untuk mencoba lagi."
+          action="Muat ulang"
+          onAction={() => window.location.reload()}
+        />
+      </div>
+    );
+  }
+}
+
+export function Field({ label, hint, value, onChange, type = 'text', options, ...rest }) {
+  if (type === 'checkbox')
+    return (
+      <label className="check">
         <input
-          type={type}
-          value={value ?? ''}
-          onChange={(e) => onChange?.(e.target.value)}
-          placeholder={placeholder}
-          required={required}
-          minLength={minLength}
-          maxLength={maxLength}
+          type="checkbox"
+          checked={Boolean(value)}
+          onChange={(e) => onChange(e.target.checked)}
           {...rest}
         />
-      )}
+        <span>{label}</span>
+      </label>
+    );
+  const Control = type === 'textarea' ? 'textarea' : options ? 'select' : 'input';
+  return (
+    <label className="field">
+      <span>{label}</span>
+      <Control
+        {...(Control === 'input' ? { type } : Control === 'textarea' ? { rows: 4 } : {})}
+        value={value ?? ''}
+        onChange={(e) => onChange(e.target.value)}
+        {...rest}
+      >
+        {options
+          ? Object.entries(options).map(([id, text]) => (
+              <option key={id} value={id}>
+                {text}
+              </option>
+            ))
+          : undefined}
+      </Control>
+      {hint && <small>{hint}</small>}
     </label>
   );
 }
 
-export function PageTitle({ kicker, title, description, action }) {
+export function PageTitle({ title, description, action }) {
   return (
-    <div className="page-title-row">
+    <header className="page-title">
       <div>
-        <span className="tiny-label">{kicker}</span>
         <h1>{title}</h1>
         {description && <p>{description}</p>}
       </div>
       {action}
+    </header>
+  );
+}
+
+export function LoginGate({ title, description, onLogin }) {
+  return (
+    <div className="page">
+      <PageTitle title={title} description={description} />
+      <button className="btn btn-primary" onClick={onLogin}>
+        Masuk ke akun <ArrowRight size={18} />
+      </button>
     </div>
   );
 }
 
-export function StatCard({ icon: Icon, label, value, foot, color }) {
+const tones = {
+  ok: ['approved', 'completed', 'delivered', 'paid', 'resolved', 'read', 'active'],
+  bad: ['cancelled', 'rejected', 'disputed', 'exception', 'failed', 'suspended', 'invalid_phone'],
+  wait: ['requested', 'pending', 'awaiting_approval', 'awaiting_payment', 'awaiting_seller', 'open'],
+  none: ['refunded', 'inactive', 'not_configured', 'not_opted_in', 'simulated', 'label_created'],
+};
+export function Pill({ status, children }) {
+  const tone = Object.keys(tones).find((key) => tones[key].includes(status)) || 'work';
   return (
-    <div className="stat-card">
-      <span className={`stat-icon ${color}`}>
-        <Icon size={18} />
-      </span>
-      <span className="stat-label">{label}</span>
-      <b>{value}</b>
-      <small>{foot}</small>
-      <span className="stat-trend">
-        <ArrowUpRight size={13} />
-      </span>
-    </div>
+    <span className={`pill pill-${tone}`}>
+      {children || statuses[status] || reviewLabels[status] || status}
+    </span>
   );
 }
 
-export function PanelHeading({ title, action, onAction }) {
+export function Stats({ items }) {
   return (
-    <div className="panel-heading">
-      <h3>{title}</h3>
-      {action && (
-        <button onClick={onAction}>
-          {action}
-          <ArrowRight size={14} />
-        </button>
+    <dl className="stats">
+      {items.map(([label, value, foot]) => (
+        <div key={label}>
+          <dt>{label}</dt>
+          <dd>{value ?? '–'}</dd>
+          {foot && <small>{foot}</small>}
+        </div>
+      ))}
+    </dl>
+  );
+}
+
+export function Panel({ title, text, action, onAction, children }) {
+  return (
+    <section className="panel">
+      {title && (
+        <div className="panel-head">
+          <div>
+            <h2>{title}</h2>
+            {text && <p>{text}</p>}
+          </div>
+          {action && (
+            <button className="link" onClick={onAction}>
+              {action} <ArrowRight size={17} />
+            </button>
+          )}
+        </div>
       )}
-    </div>
+      {children}
+    </section>
   );
 }
+
+export function Row({ icon: Icon, title, text, note, children, onClick }) {
+  const Tag = onClick ? 'button' : 'div';
+  return (
+    <Tag className="row" onClick={onClick}>
+      {Icon && (
+        <span className="row-icon">
+          <Icon size={21} />
+        </span>
+      )}
+      <span className="row-main">
+        <b>{title}</b>
+        {text && <span>{text}</span>}
+        {note && <span>{note}</span>}
+      </span>
+      {children && <span className="row-side">{children}</span>}
+      {onClick && <ChevronRight size={20} className="row-go" />}
+    </Tag>
+  );
+}
+
+export const deviceName = (row) => [row.device?.brand, row.device?.model].filter(Boolean).join(' ');
 
 export function ServiceRow({ service: s, onClick }) {
   return (
-    <button className="service-list-row" onClick={onClick}>
-      <span className="service-list-art">
-        <Smartphone size={21} />
-      </span>
-      <span className="service-list-main">
-        <b>
-          {s.device?.brand} {s.device?.model}
-        </b>
-        <small>
-          {s.category} <i>·</i> {methods[s.method]}
-        </small>
-      </span>
-      <span className={`status-pill status-${s.status}`}>{statuses[s.status] || s.status}</span>
-      <span className="service-date">
-        {new Date(s.updatedAt || s.createdAt).toLocaleDateString('id-ID', {
-          day: 'numeric',
-          month: 'short',
-        })}
-      </span>
-      <ChevronRight size={15} />
-    </button>
+    <Row
+      icon={s.device?.type === 'Laptop' ? Laptop : Smartphone}
+      title={deviceName(s)}
+      text={`${s.category}, ${methods[s.method]?.toLowerCase()}`}
+      note={date(s.updatedAt || s.createdAt)}
+      onClick={onClick}
+    >
+      <Pill status={s.status} />
+    </Row>
   );
 }
 
 export function OrderRow({ order: o, onClick }) {
   return (
-    <button className="order-list-row" onClick={onClick}>
-      <span className="order-list-art">
-        <PackageCheck size={19} />
+    <Row
+      icon={Package}
+      title={`Pesanan ${shortId(o._id)}`}
+      text={o.items?.map((item) => item.name).join(', ')}
+      note={money(o.total)}
+      onClick={onClick}
+    >
+      <Pill status={o.paymentStatus}>{paymentLabels[o.paymentStatus]}</Pill>
+    </Row>
+  );
+}
+
+export function ProductPhoto({ product: p, size = 56 }) {
+  if (p.photoVersion)
+    return (
+      <span className="product-photo">
+        <img src={`${API}/products/${p._id}/photo?v=${p.photoVersion}`} alt="" loading="lazy" />
       </span>
-      <span className="order-list-main">
-        <b>Pesanan #{String(o._id).slice(-6).toUpperCase()}</b>
-        <small>
-          {o.items?.length} produk <i>·</i> {o.shipping?.carrier || 'Pengiriman belum dipilih'}
-        </small>
-      </span>
-      <span
-        className={`status-pill ${o.paymentStatus === 'paid' ? 'status-delivered' : 'status-awaiting_approval'}`}
-      >
-        {paymentLabels[o.paymentStatus]}
-      </span>
-      <b className="order-total-small">{money(o.total)}</b>
-      <ChevronRight size={15} />
-    </button>
+    );
+  const text = `${p.category} ${p.name}`;
+  const Icon = /baterai/i.test(text)
+    ? BatteryCharging
+    : /laptop/i.test(text)
+      ? Laptop
+      : /adaptor|charger|kabel/i.test(text)
+        ? Plug
+        : /phone|galaxy|hp\b|glass/i.test(text)
+          ? Smartphone
+          : Package;
+  return (
+    <span className="product-photo">
+      <Icon size={size} strokeWidth={1.25} aria-hidden="true" />
+    </span>
   );
 }
 
 export function Empty({ icon: Icon = Box, title, text, action, onAction }) {
   return (
-    <div className="empty-state">
-      <span>
-        <Icon size={24} />
-      </span>
+    <div className="empty">
+      <Icon size={30} strokeWidth={1.5} />
       <b>{title}</b>
-      <small>{text}</small>
+      <p>{text}</p>
       {action && (
-        <button onClick={onAction}>
-          {action} <ArrowRight size={13} />
+        <button className="btn" onClick={onAction}>
+          {action}
         </button>
       )}
     </div>
   );
 }
+export const Loading = ({ text = 'Memuat data' }) => (
+  <div className="skeleton" role="status" aria-label={text}>
+    <span />
+    <span />
+    <span />
+  </div>
+);
 
-export function isAdminRole(role) {
-  return role === 'admin' || role === 'super_admin';
+export const isAdminRole = (role) => role === 'admin' || role === 'super_admin';
+
+export function useLoad(apiCall, path) {
+  const [state, setState] = useState({});
+  const reload = useCallback(async () => {
+    try {
+      setState({ data: await apiCall(path) });
+    } catch (error) {
+      setState((old) => ({ ...old, error: error.message }));
+    }
+  }, [apiCall, path]);
+  useEffect(() => {
+    reload();
+  }, [reload]);
+  return { ...state, reload };
+}
+
+export function List({ source, empty, children }) {
+  if (source.error)
+    return (
+      <div className="error" role="alert">
+        {source.error}{' '}
+        <button className="link" onClick={source.reload}>
+          Coba lagi
+        </button>
+      </div>
+    );
+  if (!source.data) return <Loading />;
+  return source.data.length ? source.data.map(children) : <Empty {...empty} />;
 }

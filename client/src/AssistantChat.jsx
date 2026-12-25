@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowRight, Bot, ChevronDown, Send, ShieldCheck, Sparkles } from 'lucide-react';
+import { API } from './lib.js';
 
-const API = import.meta.env.VITE_API_URL || 'http://localhost:4000/api';
 const quickPrompts = ['HP tidak bisa dicas', 'Layar HP retak', 'Laptop cepat panas'];
 
 export default function AssistantChat({ open, onOpen, onClose, onStartService }) {
@@ -80,11 +80,7 @@ export default function AssistantChat({ open, onOpen, onClose, onStartService })
           <span className="assistant-launch-icon">
             <Sparkles size={20} />
           </span>
-          <span>
-            <b>Tanya Meja</b>
-            <small>Bantu cek perangkat</small>
-          </span>
-          <span className="assistant-launch-dot" />
+          <b>Tanya Meja</b>
         </button>
       )}
       {open && (

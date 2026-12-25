@@ -138,6 +138,15 @@ export async function publicStore() {
     logoVersion: value.logoVersion || null,
   };
 }
+export async function publicPolicies() {
+  const value = (await Config.findOne({ key: 'platform' }).lean())?.value || {};
+  return Object.fromEntries(
+    ['cancellationPolicy', 'refundPolicy', 'returnPolicy', 'returnWindowDays'].map((key) => [
+      key,
+      value[key],
+    ])
+  );
+}
 export const money = z.number().finite().min(0).max(1000000000);
 export function setFields(document, values) {
   document.set(values);

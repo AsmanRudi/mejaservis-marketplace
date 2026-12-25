@@ -1,205 +1,145 @@
-import { useEffect, useState } from 'react';
-import { ArrowRight, Cpu } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowRight } from 'lucide-react';
 import { roles, demoAccounts } from '../lib.js';
 import { Field } from '../ui.jsx';
 
-export function AuthModal({ mode, email, onMode, onSubmit, onDemo }) {
+export function AuthModal({ mode, resetToken, canReset, onMode, onSubmit, onDemo }) {
   const [form, setForm] = useState({
     name: '',
-    email: email || '',
+    email: '',
     password: '',
     phone: '',
-    token: '',
+    token: resetToken || '',
   });
-  const [resetMode, setResetMode] = useState(false),
-    [resetStage, setResetStage] = useState('request'),
-    [busy, setBusy] = useState(false);
-  useEffect(() => setForm((old) => ({ ...old, email: email || old.email })), [email]);
+  const [stage, setStage] = useState(resetToken ? 'confirm' : '');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const field = (name, props) => (
+    <Field value={form[name]} onChange={(v) => setForm({ ...form, [name]: v })} {...props} />
+  );
+  const [title, text] = {
+    request: ['Atur ulang kata sandi', 'Kami kirim tautannya ke email Anda. Berlaku 15 menit.'],
+    confirm: ['Buat kata sandi baru', 'Isi email akun Anda dan kata sandi yang baru.'],
+    sent: ['Periksa email Anda', 'Bila alamat itu terdaftar, tautannya sudah kami kirim.'],
+    done: ['Kata sandi diperbarui', 'Silakan masuk dengan kata sandi baru.'],
+  }[stage] || (mode === 'register'
+    ? ['Buat akun', 'Satu akun untuk servis, pesanan, dan garansi Anda.']
+    : ['Masuk', 'Lihat servis, pesanan, dan garansi Anda.']);
   async function submit(e) {
     e.preventDefault();
-    if (resetMode) {
-      setBusy(true);
-      try {
+    setBusy(true);
+    setError('');
+    try {
+      if (stage === 'request') {
+        await onSubmit({ email: form.email }, 'reset');
+        // Pada mode demo tokennya tercetak di terminal server, bukan dikirim lewat email.
+        setStage(import.meta.env.DEV ? 'confirm' : 'sent');
+      } else if (stage === 'confirm') {
         await onSubmit(
-          resetStage === 'request'
-            ? { email: form.email }
-            : { email: form.email, token: form.token, password: form.password },
-          resetStage === 'request' ? 'reset' : 'reset-confirm'
+          { email: form.email, token: form.token, password: form.password },
+          'reset-confirm'
         );
-        setResetStage(resetStage === 'request' ? 'confirm' : 'done');
-      } catch {
-      } finally {
-        setBusy(false);
-      }
-      return;
+        setStage('done');
+      } else await onSubmit(form, mode);
+    } catch (e2) {
+      setError(e2.message);
+    } finally {
+      setBusy(false);
     }
-    onSubmit(form, mode);
   }
+  const back = (
+    <button type="button" className="link" onClick={() => setStage('')}>
+      Kembali ke halaman masuk
+    </button>
+  );
   return (
-    <div className="auth-modal">
-      <div className="modal-kicker">
-        <span className="brand-glyph">
-          <Cpu size={18} />
-        </span>{' '}
-        AKUN MEJASERVIS
+    <div className="stack">
+      <div>
+        <h2>{title}</h2>
+        <p>{text}</p>
       </div>
-      <h2>
-        {resetMode
-          ? resetStage === 'done'
-            ? 'Kata sandi diperbarui.'
-            : 'Pulihkan akses Anda.'
-          : mode === 'register'
-            ? 'Mulai dengan tenang.'
-            : 'Selamat datang kembali.'}
-      </h2>
-      <p>
-        {resetMode
-          ? resetStage === 'request'
-            ? 'Kami akan mengirim token reset melalui adapter email demo.'
-            : 'Masukkan token dari log server demo dan kata sandi baru Anda.'
-          : 'Kelola servis, pembelian, dan garansi Anda di satu tempat.'}
-      </p>
-      {resetMode ? (
-        resetStage === 'done' ? (
-          <div className="stack-form">
-            <p>Silakan masuk kembali menggunakan kata sandi baru.</p>
-            <button
-              className="button button-dark button-full"
-              onClick={() => {
-                setResetMode(false);
-                setResetStage('request');
-                onMode('login');
-              }}
-            >
-              Kembali ke masuk <ArrowRight size={15} />
-            </button>
-          </div>
-        ) : (
-          <form onSubmit={submit} className="stack-form">
-            <Field
-              label="Alamat email"
-              value={form.email}
-              onChange={(v) => setForm({ ...form, email: v })}
-              type="email"
-              placeholder="nama@email.com"
-              required
-            />
-            {resetStage === 'confirm' && (
-              <>
-                <Field
-                  label="Token reset dari log server"
-                  value={form.token}
-                  onChange={(v) => setForm({ ...form, token: v })}
-                  minLength={64}
-                  maxLength={64}
-                  required
-                />
-                <Field
-                  label="Kata sandi baru"
-                  value={form.password}
-                  onChange={(v) => setForm({ ...form, password: v })}
-                  type="password"
-                  placeholder="Minimal 8 karakter"
-                  minLength={8}
-                  required
-                />
-              </>
-            )}
-            {resetStage === 'confirm' && (
-              <small>
-                Jika email terdaftar, token sudah dicetak oleh adapter email demo pada terminal
-                server.
-              </small>
-            )}
-            <button className="button button-dark button-full" disabled={busy}>
-              {busy
-                ? 'Memproses...'
-                : resetStage === 'request'
-                  ? 'Kirim instruksi reset'
-                  : 'Simpan kata sandi baru'}{' '}
-              <ArrowRight size={15} />
-            </button>
-            <button
-              type="button"
-              className="auth-back-link"
-              onClick={() => {
-                setResetMode(false);
-                setResetStage('request');
-              }}
-            >
-              Kembali ke masuk
-            </button>
-          </form>
-        )
+      {['sent', 'done'].includes(stage) ? (
+        back
       ) : (
-        <>
-          <form onSubmit={submit} className="stack-form">
-            {mode === 'register' && (
-              <Field
-                label="Nama lengkap"
-                value={form.name}
-                onChange={(v) => setForm({ ...form, name: v })}
-                placeholder="Nama Anda"
-                required
-              />
-            )}
-            <Field
-              label="Alamat email"
-              value={form.email}
-              onChange={(v) => setForm({ ...form, email: v })}
-              type="email"
-              placeholder="nama@email.com"
-              required
-            />
-            {mode === 'register' && (
-              <Field
-                label="Nomor telepon (opsional)"
-                value={form.phone}
-                onChange={(v) => setForm({ ...form, phone: v })}
-                placeholder="08..."
-              />
-            )}
-            <Field
-              label="Kata sandi"
-              value={form.password}
-              onChange={(v) => setForm({ ...form, password: v })}
-              type="password"
-              placeholder="Minimal 8 karakter"
-              minLength={8}
-              required
-            />
-            <button className="button button-dark button-full" type="submit">
-              {mode === 'register' ? 'Buat akun gratis' : 'Masuk ke akun'} <ArrowRight size={15} />
-            </button>
-          </form>
-          {mode === 'login' && demoAccounts.length > 0 && (
-            <button className="auth-back-link" onClick={() => setResetMode(true)}>
-              Lupa kata sandi?
-            </button>
+        <form onSubmit={submit} className="stack">
+          {!stage &&
+            mode === 'register' &&
+            field('name', { label: 'Nama lengkap', autoComplete: 'name', minLength: 2, required: true })}
+          {field('email', { label: 'Email', type: 'email', autoComplete: 'email', required: true })}
+          {!stage &&
+            mode === 'register' &&
+            field('phone', {
+              label: 'Nomor HP (boleh dikosongkan)',
+              type: 'tel',
+              autoComplete: 'tel',
+              placeholder: '0812 3456 7890',
+            })}
+          {stage === 'confirm' &&
+            !resetToken &&
+            field('token', {
+              label: 'Token dari terminal server (demo)',
+              minLength: 64,
+              maxLength: 64,
+              required: true,
+            })}
+          {stage !== 'request' &&
+            field('password', {
+              label: stage === 'confirm' ? 'Kata sandi baru' : 'Kata sandi',
+              type: 'password',
+              autoComplete: stage || mode === 'register' ? 'new-password' : 'current-password',
+              minLength: 8,
+              required: true,
+              hint: stage || mode === 'register' ? 'Minimal 8 karakter' : undefined,
+            })}
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
           )}
-          <div className="auth-switch">
-            {mode === 'register' ? 'Sudah punya akun?' : 'Belum pernah ke sini?'}{' '}
-            <button onClick={() => onMode(mode === 'register' ? 'login' : 'register')}>
-              {mode === 'register' ? 'Masuk' : 'Buat akun'}
+          <button className="btn btn-primary btn-full" disabled={busy}>
+            {busy
+              ? 'Memproses…'
+              : stage === 'request'
+                ? 'Kirim tautan'
+                : stage
+                  ? 'Simpan kata sandi'
+                  : mode === 'register'
+                    ? 'Buat akun'
+                    : 'Masuk'}
+          </button>
+          {stage
+            ? back
+            : mode === 'login' &&
+              canReset && (
+                <button type="button" className="link" onClick={() => setStage('request')}>
+                  Lupa kata sandi?
+                </button>
+              )}
+        </form>
+      )}
+      {!stage && (
+        <p>
+          {mode === 'register' ? 'Sudah punya akun?' : 'Belum punya akun?'}{' '}
+          <button
+            className="link"
+            onClick={() => {
+              setError('');
+              onMode(mode === 'register' ? 'login' : 'register');
+            }}
+          >
+            {mode === 'register' ? 'Masuk' : 'Buat akun'}
+          </button>
+        </p>
+      )}
+      {!stage && mode === 'login' && demoAccounts.length > 0 && (
+        <div className="demo-account-list">
+          <b>Coba akun demo</b>
+          {demoAccounts.map((account) => (
+            <button key={account.role} onClick={() => onDemo(account.email)}>
+              {roles[account.role]} <ArrowRight size={17} />
             </button>
-          </div>
-          {mode === 'login' && demoAccounts.length > 0 && (
-            <>
-              <div className="demo-divider">
-                <span /> ATAU COBA AKUN DEMO <span />
-              </div>
-              <div className="demo-account-list">
-                {demoAccounts.map((a) => (
-                  <button key={a.role} onClick={() => onDemo(a.email)}>
-                    <span>{roles[a.role]}</span>
-                    <span>Akun demo</span>
-                    <ArrowRight size={13} />
-                  </button>
-                ))}
-              </div>
-            </>
-          )}
-        </>
+          ))}
+        </div>
       )}
     </div>
   );

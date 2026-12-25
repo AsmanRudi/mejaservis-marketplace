@@ -1,803 +1,367 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ArrowDownLeft, ArrowLeft, ArrowRight, BadgeCheck, Bell, Box, BriefcaseBusiness, Check, ChevronRight, CircleHelp, Clock3, Cpu, CreditCard, FileCheck2, Heart, PackageCheck, Plus, ShieldCheck, ShoppingBag, Smartphone, Star, Store, Truck, UserRound, Wrench, X } from 'lucide-react';
-import { money, displayEmail, roles } from '../lib.js';
-import { PageTitle, StatCard, PanelHeading, ServiceRow, OrderRow, Empty, isAdminRole } from '../ui.jsx';
+import { useEffect, useState } from 'react';
+import { Bell, Package, Wrench } from 'lucide-react';
+import { attempt, date, dateTime, displayEmail, methods, money, roles } from '../lib.js';
+import { Empty, Field, Loading, OrderRow, PageTitle, Panel, Pill, Row, ServiceRow, Stats, ask, isAdminRole, useLoad } from '../ui.jsx';
 import WhatsAppSettings from '../WhatsAppSettings.jsx';
-import '../whatsapp-settings.css';
 
-export function Dashboard({
-  user,
-  role,
-  navItems,
-  services,
-  orders,
-  onLogin,
-  onNavigate,
-  onModal,
-  onRefresh,
-  onUser,
-  onRole,
-  apiCall,
-  notify,
-  onAssistant,
-}) {
-  if (!user)
-    return (
-      <div className="inner-page dashboard-login">
-        <PageTitle
-          kicker="RUANG PRIBADI"
-          title={
-            <>
-              Cerita servis Anda.
-              <br />
-              <em>Tersimpan rapi di sini.</em>
-            </>
-          }
-          description="Masuk untuk melihat permintaan, pesanan, dan riwayat perangkat Anda."
-        />
-        <button className="button button-dark" onClick={onLogin}>
-          Masuk ke MejaServis <ArrowRight size={15} />
-        </button>
-        <div className="role-application-card">
-          <span className="role-icon">
-            <UserRound size={19} />
-          </span>
-          <span>
-            <b>Ingin bergabung sebagai teknisi atau seller?</b>
-            <small>Mulai dari membuat akun customer, lalu ajukan peran untuk ditinjau admin.</small>
-          </span>
-          <button onClick={onLogin}>
-            Pelajari <ArrowRight size={14} />
-          </button>
-        </div>
-      </div>
-    );
+const closed = ['delivered', 'cancelled'];
+const isOpen = (s) => !closed.includes(s.status);
+
+export function Dashboard(props) {
+  const { user, role, apiCall, notify, onUser, onApply, onLogout } = props;
+  const technician = role.startsWith('technician');
+  const View = technician
+    ? TechnicianView
+    : role === 'seller'
+      ? SellerView
+      : role === 'business'
+        ? BusinessView
+        : isAdminRole(role)
+          ? AdminView
+          : CustomerView;
+  const switchRole = (activeRole) =>
+    attempt(notify, async () => {
+      onUser((await apiCall('/auth/profile', { method: 'PATCH', body: { activeRole } })).user);
+    });
   return (
-    <div className="inner-page dashboard-page">
-      <div className="dashboard-greeting">
-        <div>
-          <span className="tiny-label">RUANG KERJA · {roles[role]?.toUpperCase()}</span>
-          <h1>
-            {role.startsWith('technician') ? (
-              'Siap membantu hari ini?'
-            ) : role === 'seller' ? (
-              'Selamat datang di toko Anda.'
-            ) : role === 'business' ? (
-              'Semua perangkat, satu kendali.'
-            ) : isAdminRole(role) ? (
-              'Operasional MejaServis.'
-            ) : (
-              <>
-                Halo, {user.name.split(' ')[0]}
-                <span className="serif-accent">.</span>
-              </>
-            )}
-          </h1>
-          <p>
-            {role.startsWith('technician')
-              ? 'Kelola pekerjaan, komunikasi pelanggan, dan penawaran dengan transparan.'
-              : role === 'seller'
-                ? 'Toko lokal Anda, langsung terhubung dengan pembeli Padang.'
-                : role === 'business'
-                  ? 'Pantau perangkat dan permintaan servis untuk tim Anda.'
-                  : isAdminRole(role)
-                    ? 'Tinjau pendaftaran, permintaan, sengketa, dan kesehatan platform.'
-                    : 'Senang melihat Anda kembali. Semuanya berjalan baik dari sini.'}
-          </p>
-        </div>
-        <div className="dashboard-user-card">
-          <span className="avatar avatar-large">{user.name.slice(0, 1)}</span>
-          <span>
-            <b>{user.name}</b>
-            <small>{displayEmail(user.email)}</small>
-            <span className="verified-user">
-              <BadgeCheck size={13} /> Akun aktif
-            </span>
-          </span>
-        </div>
-      </div>
-      <div className="dashboard-layout">
-        <aside className="dashboard-sidebar">
-          <div className="sidebar-label">RUANG ANDA</div>
-          {navItems.map(([id, label]) => (
-            <button
-              key={id}
-              className={
-                id === 'services' && window.location.hash === '#service-tab' ? 'active' : ''
-              }
-              onClick={() =>
-                id === 'overview' || id === 'admin'
-                  ? onNavigate('admin')
-                  : id === 'services'
-                    ? onNavigate('services')
-                    : id === 'orders'
-                      ? onNavigate('orders')
-                      : id === 'devices'
-                        ? onNavigate('devices')
-                        : id === 'warranty'
-                          ? onNavigate('warranty')
-                          : onNavigate(id)
-              }
-            >
-              <SidebarIcon id={id} />
-              {label}
-              <ChevronRight size={14} />
-            </button>
-          ))}
-          <div className="sidebar-separator" />
-          <div className="sidebar-label">AKUN</div>
-          <button onClick={() => onModal({ type: 'apply-role' })}>
-            <Plus size={15} /> Ajukan peran <ChevronRight size={14} />
-          </button>
-          <button onClick={onRefresh}>
-            <Clock3 size={15} /> Perbarui data
-          </button>
-          <div className="sidebar-support">
-            <span>
-              <CircleHelp size={17} />
-            </span>
-            <b>Butuh bantuan?</b>
-            <small>Tim lokal kami siap membantu.</small>
-            <button onClick={onAssistant}>Hubungi MejaServis</button>
+    <div className="page">
+      <PageTitle
+        title={`Halo, ${user.name.split(' ')[0]}`}
+        description={`Anda masuk sebagai ${roles[role].toLowerCase()}.`}
+      />
+      <View {...props} key={role} />
+      {role === 'seller' && <PayoutPanel {...props} />}
+      <Panel title="Akun">
+        <dl className="facts">
+          <div>
+            <dt>Nama</dt>
+            <dd>{user.name}</dd>
           </div>
-        </aside>
-        <div className="dashboard-main">
-          {role === 'customer' && (
-            <CustomerOverview
-              user={user}
-              services={services}
-              orders={orders}
-              onNavigate={onNavigate}
-              onDetail={(id) => onModal({ type: 'service-detail', id })}
-            />
-          )}
-          {role.startsWith('technician') && (
-            <TechnicianOverview
-              services={services}
-              user={user}
-              apiCall={apiCall}
-              onDetail={(id) => onModal({ type: 'service-detail', id })}
-            />
-          )}
-          {role === 'seller' && (
-            <SellerOverview orders={orders} user={user} onNavigate={onNavigate} onModal={onModal} />
-          )}
-          {role === 'business' && (
-            <BusinessOverview
-              services={services}
-              onNavigate={onNavigate}
-              onDetail={(id) => onModal({ type: 'service-detail', id })}
-            />
-          )}
-          {isAdminRole(role) && (
-            <AdminOverview services={services} orders={orders} onNavigate={onNavigate} />
-          )}
-          {(role === 'seller' || role.startsWith('technician')) && (
-            <PayoutPanel apiCall={apiCall} notify={notify} />
-          )}
-          <WhatsAppSettings
-            user={user}
-            apiCall={apiCall}
-            notify={notify}
-            onSaved={onUser}
+          <div>
+            <dt>Email</dt>
+            <dd>{displayEmail(user.email)}</dd>
+          </div>
+        </dl>
+        {user.roles.length > 1 && (
+          <Field
+            label="Tampilkan ruang kerja sebagai"
+            value={role}
+            onChange={switchRole}
+            options={Object.fromEntries(user.roles.map((r) => [r, roles[r] || r]))}
           />
-          <div className="role-switcher">
-            <span>PERAN AKTIF</span>
-            {user.roles.map((r) => (
-              <button className={r === role ? 'active' : ''} key={r} onClick={() => onRole(r)}>
-                {roles[r] || r}
-              </button>
-            ))}
-          </div>
+        )}
+        <WhatsAppSettings user={user} apiCall={apiCall} notify={notify} onSaved={onUser} />
+        <div className="actions">
+          <button className="btn" onClick={onApply}>
+            Ajukan peran lain
+          </button>
+          <button className="btn" onClick={onLogout}>
+            Keluar
+          </button>
         </div>
-      </div>
+      </Panel>
     </div>
   );
 }
 
-export function PayoutPanel({ apiCall, notify }) {
-  const [data, setData] = useState(null),
-    [error, setError] = useState(''),
-    [busy, setBusy] = useState(false);
-  const load = useCallback(
-    () =>
-      apiCall('/payouts/balance')
-        .then(setData)
-        .catch((e) => setError(e.message)),
-    [apiCall]
+function CustomerView({ services, orders, loading, onNavigate, onService, onOrder }) {
+  const active = services.filter(isOpen);
+  const rest = services.filter((s) => !isOpen(s));
+  return (
+    <>
+      <Panel title="Servis berjalan" action="Buat permintaan" onAction={() => onNavigate('services')}>
+        {active.map((s) => (
+          <ServiceRow key={s._id} service={s} onClick={() => onService(s._id)} />
+        ))}
+        {!active.length &&
+          (loading ? (
+            <Loading />
+          ) : (
+            <Empty
+              icon={Wrench}
+              title="Belum ada servis berjalan"
+              text="Ceritakan kerusakan perangkat Anda, lalu tunggu rincian biayanya."
+              action="Buat permintaan servis"
+              onAction={() => onNavigate('services')}
+            />
+          ))}
+      </Panel>
+      {orders.length > 0 && (
+        <Panel title="Pesanan terbaru" action="Semua pesanan" onAction={() => onNavigate('orders')}>
+          {orders.slice(0, 3).map((o) => (
+            <OrderRow key={o._id} order={o} onClick={() => onOrder(o)} />
+          ))}
+        </Panel>
+      )}
+      {rest.length > 0 && (
+        <Panel title="Riwayat servis">
+          {rest.map((s) => (
+            <ServiceRow key={s._id} service={s} onClick={() => onService(s._id)} />
+          ))}
+        </Panel>
+      )}
+    </>
   );
-  useEffect(() => {
-    load();
-  }, [load]);
-  async function requestPayout() {
-    if (!data?.available || busy) return;
-    setBusy(true);
-    try {
-      await apiCall('/payouts', { method: 'POST', body: { amount: data.available } });
-      notify('Permintaan payout simulasi dicatat. Tidak ada dana nyata yang dipindahkan.');
-      await load();
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setBusy(false);
-    }
+}
+
+const taskFilters = {
+  open: ['Berjalan', isOpen],
+  new: ['Baru', (s) => s.status === 'requested'],
+  waiting: ['Menunggu persetujuan', (s) => s.status === 'awaiting_approval'],
+  done: ['Selesai', (s) => !isOpen(s)],
+};
+function TechnicianView({ user, services, loading, onService, apiCall, notify }) {
+  const [filter, setFilter] = useState('open');
+  const profile = useLoad(apiCall, '/technician/profile');
+  const p = profile.data;
+  const shown = services.filter(taskFilters[filter][1]);
+  const save = (body, message) =>
+    attempt(
+      notify,
+      async () => {
+        await apiCall('/technician/profile', { method: 'PATCH', body });
+        await profile.reload();
+      },
+      message
+    );
+  async function edit() {
+    const list = (value) => value.split(',').map((x) => x.trim()).filter(Boolean);
+    const values = await ask({
+      title: 'Profil teknisi',
+      fields: [
+        { name: 'skills', label: 'Keahlian, pisahkan dengan koma', value: p.skills.join(', '), maxLength: 500 },
+        { name: 'areas', label: 'Wilayah kunjungan, pisahkan dengan koma', value: p.areas.join(', '), maxLength: 500 },
+        ...Object.entries(methods).map(([id, label]) => ({ name: id, label, type: 'checkbox', value: p.methods.includes(id) })),
+      ],
+    });
+    if (values)
+      save(
+        { skills: list(values.skills), areas: list(values.areas), methods: Object.keys(methods).filter((id) => values[id]) },
+        'Profil teknisi disimpan.'
+      );
   }
   return (
-    <section className="dashboard-panel">
-      <PanelHeading title="Saldo mitra" />
-      <div className="payout-balance-row">
-        <span>
-          <small>TERSEDIA UNTUK SIMULASI</small>
-          <b>{data ? money(data.available) : 'Memuat saldo…'}</b>
-        </span>
-        <button
-          className="button button-dark"
-          disabled={busy || !data?.available}
-          onClick={requestPayout}
-        >
-          {busy ? 'Memproses…' : 'Ajukan payout simulasi'} <ArrowRight size={14} />
-        </button>
-      </div>
-      <p className="payout-disclaimer">
-        Payout demo mencatat permintaan seluruh saldo tersedia dan tidak memindahkan dana nyata.
-      </p>
-      {error && <p className="form-error">{error}</p>}
-      {data?.payouts?.slice(0, 3).map((item) => (
-        <div className="audit-row" key={item._id}>
-          <span>
-            <b>{money(item.amount)} · SIMULASI</b>
-            <small>{item.label}</small>
-          </span>
-          <time>{new Date(item.createdAt).toLocaleDateString('id-ID')}</time>
-        </div>
-      ))}
-    </section>
-  );
-}
-
-export function SidebarIcon({ id }) {
-  const icons = {
-    overview: ArrowDownLeft,
-    services: Wrench,
-    products: Box,
-    orders: ShoppingBag,
-    devices: BriefcaseBusiness,
-    warranty: ShieldCheck,
-    admin: Cpu,
-  };
-  const Icon = icons[id] || ArrowRight;
-  return <Icon size={15} />;
-}
-
-export function CustomerOverview({ user, services, orders, onNavigate, onDetail }) {
-  const active = services.filter((s) => !['delivered', 'cancelled'].includes(s.status));
-  const unpaid = orders.filter((o) => o.paymentStatus === 'pending');
-  const totalSpend = orders
-    .filter((o) => o.paymentStatus === 'paid')
-    .reduce((s, o) => s + o.total, 0);
-  return (
     <>
-      <div className="dashboard-welcome-card">
-        <div>
-          <span className="tiny-label">SEMUANYA TERURUS</span>
-          <h2>
-            Tenang, kami
-            <br />
-            <em>menjaganya.</em>
-          </h2>
-          <p>Setiap perangkat dan pesanan Anda, terpantau hingga selesai.</p>
-          <button onClick={() => onNavigate('services')}>
-            Buat servis baru <ArrowRight size={15} />
-          </button>
-        </div>
-        <div className="welcome-illustration">
-          <div className="welcome-device">
-            <Smartphone size={69} />
-            <span className="device-sparkle">✳</span>
-          </div>
-          <span className="device-orbit">✓</span>
-        </div>
-      </div>
-      <div className="dashboard-stats-grid">
-        <StatCard
-          icon={Wrench}
-          label="SERVIS AKTIF"
-          value={active.length}
-          foot="perbaikan dalam proses"
-          color="sage"
-        />
-        <StatCard
-          icon={PackageCheck}
-          label="PESANAN"
-          value={orders.length}
-          foot="pesanan produk Anda"
-          color="lavender"
-        />
-        <StatCard
-          icon={CreditCard}
-          label="MENUNGGU BAYAR"
-          value={unpaid.length}
-          foot="transaksi sandbox"
-          color="peach"
-        />
-        <StatCard
-          icon={Heart}
-          label="SUDAH DIBELANJAKAN"
-          value={money(totalSpend)}
-          foot="untuk perangkat Anda"
-          color="butter"
-        />
-      </div>
-      <div className="dashboard-panel">
-        <PanelHeading
-          title="Yang sedang berlangsung"
-          action="Lihat semua"
-          onAction={() => onNavigate('services')}
-        />
-        {active.length ? (
-          active
-            .slice(0, 4)
-            .map((s) => <ServiceRow key={s._id} service={s} onClick={() => onDetail(s._id)} />)
-        ) : (
-          <Empty
-            icon={Wrench}
-            title="Belum ada servis berjalan"
-            text="Jika perangkat butuh bantuan, kami siap mulai kapan saja."
-            action="Buat permintaan servis"
-            onAction={() => onNavigate('services')}
-          />
-        )}
-      </div>
-      <div className="dashboard-panel">
-        <PanelHeading
-          title="Pesanan terbaru"
-          action="Lihat semua"
-          onAction={() => onNavigate('orders')}
-        />
-        {orders.length ? (
-          orders
-            .slice(0, 3)
-            .map((o) => <OrderRow key={o._id} order={o} onClick={() => onNavigate('orders')} />)
-        ) : (
-          <div className="inline-empty">
-            Belum ada pesanan.{' '}
-            <button onClick={() => onNavigate('marketplace')}>
-              Jelajahi pilihan MejaServis <ArrowRight size={13} />
-            </button>
-          </div>
-        )}
-      </div>
-      <div className="application-invite">
-        <span>
-          <Store size={19} />
-        </span>
-        <div>
-          <b>Ingin melayani lebih banyak orang?</b>
-          <small>Ajukan peran sebagai seller, teknisi, atau akun bisnis untuk mulai.</small>
-        </div>
-        <button onClick={() => onNavigate('dashboard')}>
-          Pelajari <ArrowRight size={14} />
-        </button>
-      </div>
-    </>
-  );
-}
-
-export function TechnicianOverview({ services, user, onDetail }) {
-  const assigned = services.filter((s) => s.technicianId === user?.id || s.status === 'requested');
-  const active = assigned.filter((s) => !['delivered', 'cancelled'].includes(s.status));
-  const awaiting = assigned.filter((s) => s.status === 'awaiting_approval');
-  return (
-    <>
-      <div className="dashboard-stats-grid">
-        <StatCard
-          icon={Wrench}
-          label="TUGAS SAYA"
-          value={active.length}
-          foot="pekerjaan aktif"
-          color="sage"
-        />
-        <StatCard
-          icon={Clock3}
-          label="MENUNGGU PERSETUJUAN"
-          value={awaiting.length}
-          foot="penawaran pelanggan"
-          color="peach"
-        />
-        <StatCard
-          icon={Star}
-          label="REPUTASI"
-          value="4.9"
-          foot="rata-rata dari pelanggan"
-          color="butter"
-        />
-        <StatCard
-          icon={Check}
-          label="SELESAI BULAN INI"
-          value="12"
-          foot="tugas tuntas"
-          color="lavender"
-        />
-      </div>
-      <div className="dashboard-panel">
-        <PanelHeading title="Tugas yang perlu perhatian" action="Semua tugas" />
-        <div className="task-tabs">
-          <button className="active">
-            Semua <span>{assigned.length}</span>
-          </button>
-          <button>
-            Baru <span>{assigned.filter((s) => s.status === 'requested').length}</span>
-          </button>
-          <button>
-            Berjalan{' '}
-            <span>
-              {
-                assigned.filter((s) =>
-                  ['confirmed', 'diagnosing', 'approved', 'in_progress', 'quality_check'].includes(
-                    s.status
-                  )
-                ).length
-              }
-            </span>
-          </button>
-        </div>
-        {assigned.length ? (
-          assigned.map((s) => (
-            <ServiceRow key={s._id} service={s} onClick={() => onDetail(s._id)} />
-          ))
-        ) : (
-          <Empty
-            icon={Wrench}
-            title="Belum ada tugas"
-            text="Tugas teknisi akan muncul di sini saat pelanggan membuat permintaan."
-          />
-        )}
-      </div>
-      <div className="technician-policy">
-        <ShieldCheck size={18} />
-        <span>
-          <b>Persetujuan biaya selalu diutamakan</b>
-          <small>
-            Jangan mulai perbaikan berbayar sebelum customer menyetujui penawaran melalui platform.
-          </small>
-        </span>
-      </div>
-    </>
-  );
-}
-
-export function SellerOverview({ orders, user, onNavigate, onModal }) {
-  const mine = orders.filter((o) => o.items?.some((i) => i.sellerId === user?.id));
-  const pending = mine.filter((o) => o.paymentStatus === 'paid');
-  return (
-    <>
-      <div className="dashboard-stats-grid">
-        <StatCard
-          icon={ShoppingBag}
-          label="TOTAL PESANAN"
-          value={mine.length}
-          foot="pesanan melalui toko"
-          color="lavender"
-        />
-        <StatCard
-          icon={Clock3}
-          label="SIAP DIKIRIM"
-          value={pending.length}
-          foot="perlu pembaruan pengiriman"
-          color="peach"
-        />
-        <StatCard
-          icon={Box}
-          label="PENGIRIMAN MANUAL"
-          value={mine.filter((o) => o.shippingChoice === 'manual').length}
-          foot="kurir & resi diperbarui seller"
-          color="sage"
-        />
-        <StatCard
-          icon={Truck}
-          label="LOGISTIK OTOMATIS"
-          value={mine.filter((o) => o.shippingChoice === 'automatic').length}
-          foot="status dari adapter simulasi"
-          color="butter"
-        />
-      </div>
-      <div className="dashboard-panel">
-        <PanelHeading
-          title="Aktivitas toko"
-          action="Kelola produk"
-          onAction={() => onNavigate('products')}
-        />
-        <div className="seller-shortcuts">
-          <button onClick={() => onNavigate('products')}>
-            <Box size={17} /> Kelola katalog <ArrowRight size={14} />
-          </button>
-          <button onClick={() => onModal({ type: 'new-product' })}>
-            <Plus size={17} /> Tambah produk <ArrowRight size={14} />
-          </button>
-          <button onClick={() => onNavigate('orders')}>
-            <ShoppingBag size={17} /> Kelola pesanan <ArrowRight size={14} />
-          </button>
-        </div>
-        {mine.length ? (
-          mine
-            .slice(0, 5)
-            .map((o) => (
-              <OrderRow
-                key={o._id}
-                order={o}
-                onClick={() => onModal({ type: 'order-detail', order: o })}
-              />
-            ))
-        ) : (
-          <Empty
-            icon={Store}
-            title="Pesanan akan muncul di sini"
-            text="Tambahkan produk dan bagikan toko Anda ke pelanggan Padang."
-            action="Tambahkan produk"
-            onAction={() => onModal({ type: 'new-product' })}
-          />
-        )}
-      </div>
-      <div className="application-invite seller-shipping-invite">
-        <span>
-          <Truck size={19} />
-        </span>
-        <div>
-          <b>Hibrida, sesuai cara kerja Anda.</b>
-          <small>Atur ongkir & resi manual, atau gunakan layanan simulasi otomatis.</small>
-        </div>
-        <button onClick={() => onNavigate('orders')}>
-          Kelola pesanan <ArrowRight size={14} />
-        </button>
-      </div>
-    </>
-  );
-}
-
-export function BusinessOverview({ services, onNavigate, onDetail }) {
-  const grouped = services.reduce((a, s) => ((a[s.status] = (a[s.status] || 0) + 1), a), {});
-  return (
-    <>
-      <div className="dashboard-welcome-card business-welcome">
-        <div>
-          <span className="tiny-label">MEJASERVIS UNTUK BISNIS</span>
-          <h2>
-            Semua perangkat.
-            <br />
-            <em>Satu kendali.</em>
-          </h2>
-          <p>Kelola inventaris, servis massal, dan riwayat pekerjaan tim Anda.</p>
-          <button onClick={() => onNavigate('devices')}>
-            Kelola inventaris <ArrowRight size={15} />
-          </button>
-        </div>
-        <div className="business-illustration">
-          <BriefcaseBusiness size={65} />
-          <span>✓</span>
-        </div>
-      </div>
-      <div className="dashboard-stats-grid">
-        <StatCard
-          icon={BriefcaseBusiness}
-          label="SERVIS TERDAFTAR"
-          value={services.length}
-          foot="tiket perangkat perusahaan"
-          color="lavender"
-        />
-        <StatCard
-          icon={Clock3}
-          label="DALAM PROSES"
-          value={
-            services.filter((s) => !['completed', 'delivered', 'cancelled'].includes(s.status))
-              .length
-          }
-          foot="sedang ditangani"
-          color="sage"
-        />
-        <StatCard
-          icon={Check}
-          label="SUDAH SELESAI"
-          value={services.filter((s) => ['completed', 'delivered'].includes(s.status)).length}
-          foot="riwayat perbaikan"
-          color="butter"
-        />
-        <StatCard
-          icon={CreditCard}
-          label="ESTIMASI BIAYA"
-          value={money(services.reduce((s, r) => s + (r.currentQuote?.total || 0), 0))}
-          foot="dari penawaran tersimpan"
-          color="peach"
-        />
-      </div>
-      <div className="dashboard-panel">
-        <PanelHeading
-          title="Servis perangkat tim"
-          action="Lihat inventaris"
-          onAction={() => onNavigate('devices')}
-        />
-        {services.length ? (
-          services
-            .slice(0, 5)
-            .map((s) => <ServiceRow key={s._id} service={s} onClick={() => onDetail(s._id)} />)
-        ) : (
-          <Empty
-            icon={Box}
-            title="Tambahkan perangkat perusahaan"
-            text="Catat perangkat tim dan buat permintaan servis untuk beberapa unit sekaligus."
-            action="Kelola inventaris"
-            onAction={() => onNavigate('devices')}
-          />
-        )}
-      </div>
-    </>
-  );
-}
-
-export function AdminOverview({ services, orders, onNavigate }) {
-  return (
-    <>
-      <div className="dashboard-stats-grid">
-        <StatCard
-          icon={UserRound}
-          label="PENGGUNA"
-          value="—"
-          foot="lihat ringkasan admin"
-          color="lavender"
-        />
-        <StatCard
-          icon={Wrench}
-          label="TIKET SERVIS"
-          value={services.length}
-          foot="dapat dimoderasi"
-          color="sage"
-        />
-        <StatCard
-          icon={ShoppingBag}
-          label="PESANAN"
-          value={orders.length}
-          foot="status transaksi terpantau"
-          color="peach"
-        />
-        <StatCard
-          icon={ShieldCheck}
-          label="AUDIT & SENGKETA"
-          value="Buka panel"
-          foot="riwayat tindakan terlacak"
-          color="butter"
-        />
-      </div>
-      <div className="dashboard-panel">
-        <PanelHeading
-          title="Ikhtisar aktivitas terbaru"
-          action="Buka operasional admin"
-          onAction={() => onNavigate('admin')}
-        />
-        <div className="admin-shortcuts">
-          <button onClick={() => onNavigate('admin')}>
-            <UserRound size={18} />
-            <span>
-              <b>Persetujuan peran</b>
-              <small>Verifikasi permohonan seller & teknisi</small>
-            </span>
-            <ArrowRight size={15} />
-          </button>
-          <button onClick={() => onNavigate('admin')}>
-            <ShieldCheck size={18} />
-            <span>
-              <b>Sengketa & garansi</b>
-              <small>Ikuti eskalasi dengan histori jelas</small>
-            </span>
-            <ArrowRight size={15} />
-          </button>
-          <button onClick={() => onNavigate('admin')}>
-            <FileCheck2 size={18} />
-            <span>
-              <b>Audit & konfigurasi</b>
-              <small>Kelola kebijakan demo platform</small>
-            </span>
-            <ArrowRight size={15} />
-          </button>
-        </div>
-      </div>
-    </>
-  );
-}
-
-export function NotificationPage({ notifications, onBack }) {
-  return (
-    <div className="inner-page notification-page">
-      <PageTitle
-        kicker="PEMBARUAN AKUN"
-        title={
-          <>
-            Perkembangan terbaru.
-            <br />
-            <em>Semua tercatat rapi.</em>
-          </>
-        }
-        description="Notifikasi servis dan pesanan terkait akun Anda."
-        action={
-          <button className="text-link" onClick={onBack}>
-            <ArrowLeft size={15} /> Kembali
-          </button>
-        }
+      {profile.error && <p className="error">{profile.error}</p>}
+      {p && !p.verified && (
+        <p className="note">Admin belum memverifikasi profil Anda, jadi tugas baru belum dapat diterima.</p>
+      )}
+      <Stats
+        items={[
+          ['Tugas berjalan', services.filter((s) => isOpen(s) && String(s.technicianId) === user.id).length],
+          ['Menunggu persetujuan', services.filter((s) => s.status === 'awaiting_approval').length],
+          ['Sudah diserahkan', services.filter((s) => s.status === 'delivered').length],
+        ]}
       />
-      <div className="notification-list">
-        {notifications.length ? (
-          notifications.map((n) => (
-            <div key={n._id} className="notification-item">
-              <span>
-                <Bell size={17} />
-              </span>
-              <div>
-                <b>{n.type?.replaceAll('.', ' ')}</b>
-                <p>{n.text}</p>
-                <small>{new Date(n.createdAt).toLocaleString('id-ID')}</small>
-              </div>
-              {!n.read && <span className="notification-unread" />}
-            </div>
-          ))
-        ) : (
-          <Empty
-            icon={Bell}
-            title="Belum ada kabar baru"
-            text="Pembaruan servis dan pesanan Anda akan muncul di sini."
+      <Panel title="Tugas">
+        <div className="tabs" role="tablist">
+          {Object.entries(taskFilters).map(([id, [label, test]]) => (
+            <button key={id} role="tab" aria-selected={filter === id} onClick={() => setFilter(id)}>
+              {label} ({services.filter(test).length})
+            </button>
+          ))}
+        </div>
+        {shown.map((s) => (
+          <ServiceRow key={s._id} service={s} onClick={() => onService(s._id)} />
+        ))}
+        {!shown.length &&
+          (loading ? <Loading /> : <Empty icon={Wrench} title="Tidak ada tugas di sini" text="Tugas muncul saat pelanggan membuat permintaan atau admin menugaskan Anda." />)}
+      </Panel>
+      {p && (
+        <Panel title="Profil teknisi" action="Ubah profil" onAction={edit}>
+          <Field
+            type="checkbox"
+            label="Saya siap menerima tugas baru"
+            value={p.available}
+            onChange={(available) => save({ available }, available ? 'Anda menerima tugas baru.' : 'Tugas baru dihentikan sementara.')}
           />
-        )}
+          <dl className="facts">
+            <div>
+              <dt>Keahlian</dt>
+              <dd>{p.skills.join(', ') || 'Belum diisi'}</dd>
+            </div>
+            <div>
+              <dt>Cara servis</dt>
+              <dd>{p.methods.map((m) => methods[m]).join(', ')}</dd>
+            </div>
+            <div>
+              <dt>Wilayah</dt>
+              <dd>{p.areas.join(', ') || 'Belum diisi'}</dd>
+            </div>
+          </dl>
+        </Panel>
+      )}
+    </>
+  );
+}
+
+function SellerView({ user, orders, loading, onNavigate, onOrder, apiCall }) {
+  const profile = useLoad(apiCall, '/seller/profile');
+  const mine = orders.filter((o) => o.items.some((i) => String(i.sellerId) === user.id));
+  return (
+    <>
+      {profile.data && !profile.data.verified && (
+        <p className="note">Admin belum memverifikasi toko Anda, jadi produk belum dapat diterbitkan.</p>
+      )}
+      <Stats
+        items={[
+          ['Pesanan', mine.length],
+          ['Sudah dibayar', mine.filter((o) => o.paymentStatus === 'paid').length],
+          ['Menunggu pembayaran', mine.filter((o) => o.paymentStatus === 'pending').length],
+        ]}
+      />
+      <Panel title="Pesanan terbaru" action="Kelola produk" onAction={() => onNavigate('products')}>
+        {mine.slice(0, 5).map((o) => (
+          <OrderRow key={o._id} order={o} onClick={() => onOrder(o)} />
+        ))}
+        {!mine.length &&
+          (loading ? (
+            <Loading />
+          ) : (
+            <Empty icon={Package} title="Belum ada pesanan" text="Pesanan muncul setelah pembeli checkout." action="Tambah produk" onAction={() => onNavigate('products')} />
+          ))}
+      </Panel>
+    </>
+  );
+}
+
+function BusinessView({ services, loading, onNavigate, onService }) {
+  return (
+    <>
+      <Stats
+        items={[
+          ['Tiket servis', services.length],
+          ['Berjalan', services.filter(isOpen).length],
+          ['Sudah diserahkan', services.filter((s) => s.status === 'delivered').length],
+        ]}
+      />
+      <Panel title="Servis perangkat tim" action="Inventaris" onAction={() => onNavigate('devices')}>
+        {services.map((s) => (
+          <ServiceRow key={s._id} service={s} onClick={() => onService(s._id)} />
+        ))}
+        {!services.length &&
+          (loading ? (
+            <Loading />
+          ) : (
+            <Empty title="Belum ada servis" text="Buat satu permintaan untuk sampai 25 perangkat." action="Buat permintaan servis" onAction={() => onNavigate('services')} />
+          ))}
+      </Panel>
+    </>
+  );
+}
+
+function AdminView({ apiCall, services, onNavigate, onService }) {
+  const { data, error } = useLoad(apiCall, '/admin/overview');
+  const waiting = services.filter((s) => s.status === 'requested');
+  return (
+    <>
+      {error && <p className="error">{error}</p>}
+      <Stats
+        items={[
+          ['Pendapatan servis', data && money(data.serviceRevenue)],
+          ['Penjualan produk', data && money(data.orderRevenue)],
+          ['Pengajuan peran', data?.pendingApplications],
+          ['Sengketa terbuka', data?.openDisputes],
+        ]}
+      />
+      <Panel title="Servis baru" action="Buka operasional" onAction={() => onNavigate('admin')}>
+        {waiting.slice(0, 8).map((s) => (
+          <ServiceRow key={s._id} service={s} onClick={() => onService(s._id)} />
+        ))}
+        {!waiting.length && <Empty icon={Wrench} title="Semua permintaan sudah ditangani" text="Permintaan baru muncul di sini." />}
+      </Panel>
+    </>
+  );
+}
+
+function PayoutPanel({ apiCall, notify, demo }) {
+  const source = useLoad(apiCall, '/payouts/balance');
+  const available = source.data?.available;
+  async function request() {
+    const values = await ask({
+      title: `Cairkan ${money(available)}`,
+      text: 'Seluruh saldo diajukan sekaligus. Admin mentransfer ke tujuan yang Anda tulis.',
+      fields: [
+        { name: 'destination', label: 'Bank, nomor rekening, dan nama pemilik', minLength: 5, maxLength: 160, required: true },
+      ],
+      confirm: 'Ajukan pencairan',
+    });
+    if (values)
+      await attempt(
+        notify,
+        async () => {
+          await apiCall('/payouts', { method: 'POST', body: { ...values, amount: available } });
+          await source.reload();
+        },
+        'Pencairan diajukan ke admin.'
+      );
+  }
+  return (
+    <Panel title="Saldo penjualan" text={demo ? 'Mode demo: tidak ada uang yang berpindah.' : 'Penjualan dikurangi komisi toko.'}>
+      {source.error && <p className="error">{source.error}</p>}
+      <div className="balance">
+        <strong className="price">{available == null ? '–' : money(available)}</strong>
+        <button className="btn" disabled={!(available > 0)} onClick={request}>
+          Ajukan pencairan
+        </button>
       </div>
+      {source.data?.payouts.map((p) => (
+        <Row key={p._id} title={money(p.amount)} text={date(p.createdAt)} note={p.note}>
+          <Pill status={p.status}>{p.status === 'requested' ? 'Menunggu transfer' : p.status === 'paid' ? 'Sudah ditransfer' : undefined}</Pill>
+        </Row>
+      ))}
+    </Panel>
+  );
+}
+
+export function NotificationPage({ notifications }) {
+  return (
+    <div className="page">
+      <PageTitle title="Notifikasi" />
+      {notifications.map((n) => (
+        <Row key={n._id} icon={Bell} title={n.text} text={dateTime(n.createdAt)}>
+          {!n.read && <Pill status="work">Baru</Pill>}
+        </Row>
+      ))}
+      {!notifications.length && <Empty icon={Bell} title="Belum ada kabar" text="Kabar servis dan pesanan muncul di sini." />}
     </div>
   );
 }
 
-export function ApplyModal({ role, onClose, apiCall, notify }) {
+const roleHelp = {
+  technician_partner: 'Menerima tugas servis dari toko sebagai mitra.',
+  technician_internal: 'Karyawan toko yang mengerjakan servis.',
+  seller: 'Menjual perangkat atau aksesori lewat toko.',
+  business: 'Mencatat perangkat perusahaan dan membuat servis massal.',
+};
+export function ApplyModal({ user, apiCall, notify, initialRole, onClose }) {
+  const choices = Object.keys(roleHelp).filter((r) => !user.roles.includes(r));
+  const [role, setRole] = useState(choices.includes(initialRole) ? initialRole : choices[0]);
+  const [details, setDetails] = useState('');
+  const [error, setError] = useState('');
+  useEffect(() => setError(''), [role]);
+  if (!choices.length) return <Empty title="Semua peran sudah aktif" text="Pilih peran di bagian Akun." />;
   return (
-    <div className="apply-role-card">
-      <span className="role-icon">
-        <Store size={20} />
-      </span>
-      <span>
-        <b>Ajukan peran seller</b>
-        <small>Admin akan memeriksa pengajuan sebelum fitur seller aktif.</small>
-      </span>
-      <button
-        onClick={async () => {
-          if (!apiCall) return onClose();
-          try {
-            await apiCall('/role-applications', {
-              method: 'POST',
-              body: { role, details: 'Pengajuan peran dari marketplace MejaServis.' },
-            });
-            notify?.('Pengajuan peran dikirim untuk ditinjau.');
-            onClose();
-          } catch (e) {
-            notify?.(e.message);
-          }
-        }}
-      >
-        Ajukan <ArrowRight size={14} />
-      </button>
-      <button className="modal-x" onClick={onClose}>
-        <X size={17} />
-      </button>
-    </div>
-  );
-}
-
-export function PrefillModal({ device, onClose }) {
-  return (
-    <div className="prefill-note">
-      <span className="role-icon">
-        <Check size={18} />
-      </span>
-      <span>
-        <b>
-          Siap untuk {device?.brand} {device?.model}
-        </b>
-        <small>Detail perangkat telah dipilih. Lengkapi form servis untuk membuat tiketnya.</small>
-      </span>
-      <button className="modal-x" onClick={onClose}>
-        <X size={17} />
-      </button>
-    </div>
+    <form
+      className="stack"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const sent = await attempt(setError, () => apiCall('/role-applications', { method: 'POST', body: { role, details } }));
+        if (sent) {
+          notify('Pengajuan dikirim. Admin akan meninjaunya.');
+          onClose();
+        }
+      }}
+    >
+      <h2>Ajukan peran</h2>
+      <Field label="Peran" value={role} onChange={setRole} options={Object.fromEntries(choices.map((r) => [r, roles[r]]))} hint={roleHelp[role]} />
+      <Field label="Ceritakan pengalaman atau usaha Anda" type="textarea" value={details} onChange={setDetails} minLength={10} maxLength={1200} required />
+      {error && (
+        <p className="error" role="alert">
+          {error}
+        </p>
+      )}
+      <button className="btn btn-primary">Kirim pengajuan</button>
+    </form>
   );
 }

@@ -47,6 +47,42 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
     const rows = profiles.map((p) => ({ ...p, user: accounts.get(String(p.userId)) || null }));
     res.json(rows.sort((a, b) => b.rating - a.rating || b.jobsDone - a.jobsDone));
   });
+  app.get(
+    '/api/technician/profile',
+    requireAuth,
+    allow('technician_internal', 'technician_partner'),
+    async (req, res) => {
+      const profile = await TechnicianProfile.findOne({ userId: req.user.id });
+      if (!profile) return res.status(404).json({ error: 'Profil teknisi tidak ditemukan.' });
+      res.json(profile);
+    }
+  );
+  app.patch(
+    '/api/technician/profile',
+    requireAuth,
+    allow('technician_internal', 'technician_partner'),
+    async (req, res) => {
+      const b = z
+        .object({
+          available: z.boolean(),
+          methods: z.array(z.enum(['walk_in', 'technician_visit', 'pickup_delivery'])).min(1).max(3),
+          skills: z.array(z.string().trim().min(2).max(100)).max(30),
+          areas: z.array(z.string().trim().min(2).max(60)).max(30),
+        })
+        .partial()
+        .strict()
+        .parse(req.body);
+      // Pencabutan verifikasi tetap berlaku: tugas hanya diberikan bila verified juga true.
+      const profile = await TechnicianProfile.findOneAndUpdate(
+        { userId: req.user.id },
+        { $set: b },
+        { new: true }
+      );
+      if (!profile) return res.status(404).json({ error: 'Profil teknisi tidak ditemukan.' });
+      await audit(req.user.id, 'technician.profile.updated', 'TechnicianProfile', profile.id);
+      res.json(profile);
+    }
+  );
   app.get('/api/services', requireAuth, async (req, res) => {
     const admin = req.user.roles.some((role) => ['admin', 'super_admin'].includes(role));
     const technician =

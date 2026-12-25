@@ -9,11 +9,10 @@
   display: flex;
   align-items: center;
   gap: 9px;
-  min-width: 180px;
-  padding: 8px 12px 8px 8px;
+  padding: 7px 16px 7px 8px;
   border: 0;
   border-radius: 15px;
-  background: #ef5b43;
+  background: var(--accent);
   color: #fff;
   text-align: left;
   box-shadow: 0 12px 32px #b63d2d38;
@@ -34,26 +33,8 @@
   border-radius: 11px;
   background: #ffffff24;
 }
-.assistant-launcher b,
-.assistant-launcher small {
-  display: block;
-}
 .assistant-launcher b {
-  font-size: 13px;
-  font-weight: 750;
-}
-.assistant-launcher small {
-  margin-top: 1px;
-  color: #fff1ed;
-  font-size: 10px;
-}
-.assistant-launch-dot {
-  width: 8px;
-  height: 8px;
-  margin-left: auto;
-  border-radius: 50%;
-  background: #a9d4ad;
-  box-shadow: 0 0 0 4px #ffffff20;
+  font-size: 1rem;
 }
 .assistant-panel {
   width: 370px;
@@ -91,7 +72,7 @@
   display: grid;
   place-items: center;
   border-radius: 14px;
-  background: #ef5b43;
+  background: var(--accent);
   color: #fff;
 }
 .assistant-heading {
@@ -102,7 +83,7 @@
   display: block;
 }
 .assistant-heading > b {
-  font-size: 14px;
+  font-size: 1rem;
   font-weight: 750;
   color: #2e2927;
 }
@@ -111,8 +92,8 @@
   align-items: center;
   gap: 6px;
   margin-top: 4px;
-  color: #776c68;
-  font-size: 11px;
+  color: var(--muted);
+  font-size: 1rem;
 }
 .assistant-heading > small i {
   width: 7px;
@@ -128,7 +109,7 @@
   border: 0;
   border-radius: 10px;
   background: transparent;
-  color: #746761;
+  color: var(--muted);
   cursor: pointer;
 }
 .assistant-close:hover {
@@ -139,9 +120,9 @@
   gap: 8px;
   align-items: center;
   padding: 11px 15px;
-  color: #776b65;
+  color: var(--muted);
   background: #fffdfa;
-  font-size: 11px;
+  font-size: 1rem;
   line-height: 1.45;
 }
 .assistant-intro-icon {
@@ -179,7 +160,7 @@
   border-radius: 9px;
   background: #fff0e9;
   color: #e2573d;
-  font-size: 11px;
+  font-size: 1rem;
   font-weight: 700;
 }
 .assistant-message.user .assistant-message-avatar {
@@ -194,13 +175,13 @@
   border-radius: 14px 14px 14px 4px;
   background: #f5f1ed;
   color: #403a37;
-  font-size: 12px;
+  font-size: 1rem;
   line-height: 1.55;
   white-space: pre-wrap;
 }
 .assistant-message.user p {
   border-radius: 14px 14px 4px 14px;
-  background: #ef5b43;
+  background: var(--accent);
   color: #fff;
 }
 .assistant-quick-prompts {
@@ -219,7 +200,7 @@
   background: white;
   color: #554a46;
   text-align: left;
-  font-size: 11px;
+  font-size: 1rem;
   cursor: pointer;
 }
 .assistant-quick-prompts button:hover {
@@ -235,14 +216,14 @@
   padding: 10px;
   border: 0;
   border-radius: 11px;
-  background: #536d58;
+  background: var(--ink);
   color: #fff;
-  font-size: 12px;
+  font-size: 1rem;
   font-weight: 700;
   cursor: pointer;
 }
 .assistant-service-cta:hover {
-  background: #405a45;
+  background: #000;
 }
 .assistant-compose {
   display: flex;
@@ -266,10 +247,10 @@
   background: transparent;
   color: #342e2b;
   font: inherit;
-  font-size: 12px;
+  font-size: 1rem;
 }
 .assistant-compose input::placeholder {
-  color: #a09691;
+  color: var(--muted);
 }
 .assistant-compose button {
   width: 34px;
@@ -279,7 +260,7 @@
   flex: none;
   border: 0;
   border-radius: 10px;
-  background: #ef5b43;
+  background: var(--accent);
   color: #fff;
   cursor: pointer;
 }
@@ -294,14 +275,14 @@
   justify-content: center;
   gap: 5px;
   padding: 9px 6px 11px;
-  color: #8a7f79;
-  font-size: 10px;
+  color: var(--muted);
+  font-size: 1rem;
 }
 .assistant-typing {
   display: flex;
   align-items: center;
   gap: 3px !important;
-  color: #777 !important;
+  color: var(--muted) !important;
 }
 .assistant-typing i {
   width: 4px;
@@ -318,7 +299,7 @@
 }
 .assistant-typing span {
   margin-left: 5px;
-  font-size: 10px;
+  font-size: 1rem;
 }
 @keyframes assistant-dot {
   to {
@@ -358,7 +339,7 @@
     border-radius: 10px;
   }
   .assistant-launcher b {
-    font-size: 12px;
+    font-size: 1rem;
   }
   .assistant-launcher small {
     display: none;

@@ -571,7 +571,7 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
         reviewedAt: new Date(),
         reviewNote: b.note,
       };
-      if (!b.verified) updates.available = false;
+      updates.available = b.verified;
       const profile = await TechnicianProfile.findByIdAndUpdate(
         req.params.id,
         { $set: updates },

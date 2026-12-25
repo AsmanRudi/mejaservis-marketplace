@@ -451,6 +451,75 @@ test('pengajuan peran yang disetujui dikabarkan dengan status terbaru', { skip }
   assert.match(latest.text, /disetujui/);
 });
 
+test('teknisi baru aktif setelah diverifikasi dan dapat mengatur profilnya', { skip }, async () => {
+  const account = await call('/auth/register', {
+    method: 'POST',
+    body: { name: 'Teknisi Baru', email: 'teknisi-baru@example.test', password: 'sandi-uji-123' },
+    headers: { 'X-Forwarded-For': '203.0.113.20' },
+  });
+  assert.equal(account.status, 201);
+  tokens.baru = (
+    await call('/auth/login', {
+      method: 'POST',
+      body: { email: 'teknisi-baru@example.test', password: 'sandi-uji-123' },
+      headers: { 'X-Forwarded-For': '203.0.113.20' },
+    })
+  ).body.token;
+  const profile = (options) => call('/technician/profile', { as: 'baru', ...options });
+  assert.equal((await profile()).status, 403);
+  const made = await call('/role-applications', {
+    method: 'POST',
+    as: 'baru',
+    body: { role: 'technician_partner' },
+  });
+  await call(`/role-applications/${made.body._id}`, {
+    as: 'admin',
+    method: 'PATCH',
+    body: { decision: 'approve' },
+  });
+  const listed = async () =>
+    (await call('/services/technicians')).body.some((t) => t.user?.name === 'Teknisi Baru');
+  assert.equal(await listed(), false);
+  const row = (await call('/admin/technicians', { as: 'admin' })).body.find(
+    (t) => t.user?.name === 'Teknisi Baru'
+  );
+  const verified = await call(`/admin/technicians/${row._id}`, {
+    as: 'admin',
+    method: 'PATCH',
+    body: { verified: true },
+  });
+  assert.equal(verified.status, 200);
+  assert.equal(await listed(), true);
+  const saved = await profile({ method: 'PATCH', body: { available: false, areas: ['Padang'] } });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.body.areas, ['Padang']);
+  assert.equal(await listed(), false);
+  assert.equal((await profile({ method: 'PATCH', body: { verified: true } })).status, 400);
+});
+
+test('reset sandi: tautan sekali pakai dan sesi lama berakhir', { skip }, async (t) => {
+  const email = 'teknisi-baru@example.test';
+  const headers = { 'X-Forwarded-For': '203.0.113.21' };
+  const post = (path, body) => call(path, { method: 'POST', body, headers });
+  process.env.PASSWORD_RESET_DEMO = 'true';
+  const log = t.mock.method(console, 'info', () => {});
+  await post('/auth/password-reset', { email });
+  const line = log.mock.calls.map((c) => String(c.arguments[0])).find((x) => x.includes('email-mock'));
+  delete process.env.PASSWORD_RESET_DEMO;
+  const token = line.match(/[0-9a-f]{64}/)[0];
+  const confirm = () => post('/auth/password-reset/confirm', { email, token, password: 'sandi-baru-456' });
+  assert.equal((await confirm()).status, 200);
+  assert.equal((await confirm()).status, 400);
+  assert.equal((await call('/auth/me', { as: 'baru' })).status, 401);
+  assert.equal((await post('/auth/login', { email, password: 'sandi-uji-123' })).status, 401);
+  assert.equal((await post('/auth/login', { email, password: 'sandi-baru-456' })).status, 200);
+});
+
+test('kebijakan toko terbaca tanpa masuk', { skip }, async () => {
+  await call('/admin/settings', { as: 'admin', method: 'PATCH', body: { returnPolicy: 'Retur tujuh hari.' } });
+  assert.equal((await call('/meta')).body.policies.returnPolicy, 'Retur tujuh hari.');
+});
+
 test('batas percobaan login dihitung per pengunjung, bukan bersama', { skip }, async () => {
   const attempt = (ip) =>
     call('/auth/login', {

@@ -6,11 +6,13 @@
 
 <h1 align="center">MejaServis</h1>
 
-<p align="center">Platform demo untuk alur servis HP/laptop dan marketplace di Padang.</p>
+<p align="center">Aplikasi untuk toko servis HP dan laptop: tiket, persetujuan biaya, garansi, dan penjualan.</p>
 
 ## 1. Masalah yang diselesaikan
 
-Pemesanan servis, komunikasi biaya, pelacakan perbaikan, garansi, dan penjualan perangkat sering berjalan di saluran terpisah. MejaServis menyatukan alur pelanggan, teknisi, seller, dan bisnis: pelanggan membuat permintaan, teknisi mengirim estimasi untuk disetujui, lalu proses servis dapat dipantau sampai selesai.
+Pemesanan servis, komunikasi biaya, pelacakan perbaikan, garansi, dan penjualan perangkat sering berjalan di saluran terpisah. MejaServis menyatukan alur pelanggan, teknisi, penjual, dan bisnis: pelanggan membuat permintaan, teknisi mengirim estimasi untuk disetujui, lalu proses servis dapat dipantau sampai selesai.
+
+MejaServis disiapkan untuk disewa per bulan oleh toko servis. Setiap toko memakai proses dan database sendiri; langkahnya ada di `docs/TOKO-BARU.md` pada komputer pemilik (folder `docs` tidak ikut ke GitHub). Halaman depan menampilkan promosi dan simulasi selama nama toko kosong, lalu berganti menjadi halaman toko setelah nama diisi di **Operasional, Profil toko**.
 
 ## 2. Cara menjalankan
 
@@ -89,15 +91,18 @@ Contoh alur servis: pelanggan membuat permintaan → teknisi mengirim estimasi �
 
 ## 5. Batasan
 
-- Versi ini ditujukan untuk demo dan pilot terbatas; belum dinyatakan siap produksi organisasi.
-- Pembayaran, refund, payout, dan pengiriman otomatis masih sandbox/mock; tidak memindahkan dana atau membuat resi kurir sungguhan.
+- Belum pernah dipasang di VPS atau dipakai toko sungguhan; siap untuk uji coba terbatas.
+- Aplikasi tidak memindahkan uang. Pembeli transfer ke rekening toko dan admin mengonfirmasi; refund dan pencairan juga ditransfer manual lalu dicatat.
+- Kurir dan ongkir diisi penjual. Pembayaran dan pengiriman otomatis hanya simulasi pada mode demo.
+- Tagihan sewa toko dicatat manual di luar aplikasi.
 - Chat AI dan WhatsApp membutuhkan kredensial/provider; WhatsApp juga memerlukan opt-in, template Meta yang disetujui, dan webhook.
-- Email/reset sandi eksternal belum tersambung. Foto servis disimpan pada tiket dengan batas tiga gambar, maksimal 200 KB per gambar.
+- Email reset sandi memakai Resend dan foto memakai Cloudflare R2 bila kuncinya diisi di `server/.env`; keduanya belum dicoba dengan akun sungguhan. Tanpa R2, foto disimpan di MongoDB. Tiap tiket memuat paling banyak tiga foto.
+- Pembatasan login disimpan di memori proses, jadi satu toko hanya boleh memakai satu proses.
 - Staging belum diterbitkan karena URI MongoDB Atlas produksi belum tersedia. Socket.IO realtime lokal tidak bertahan di Vercel Functions; produksi memerlukan layanan realtime terpisah.
 - Jangan gunakan akun demo atau database lokal untuk data produksi. Sebelum rilis, siapkan backup, observability, kebijakan privasi, dan uji keamanan.
 
 ## 6. Tiga issue berikutnya yang masuk akal
 
-1. **Deploy staging dan smoke test** — siapkan Atlas dan environment Vercel, lalu verifikasi frontend, API, login, dan alur servis. *(T-004)*
+1. **Pasang satu toko di VPS** — ikuti `docs/TOKO-BARU.md` dengan akun R2 dan Resend sungguhan, uji cadangan, lalu ukur memorinya. *(T-083, T-084, T-085)*
 2. **Uji WhatsApp end-to-end** — lengkapi kredensial Meta, template yang disetujui, webhook, status kirim, dan uji kirim nyata. *(T-064)*
-3. **Pilih integrasi pembayaran dan logistik produksi** — ganti sandbox/mock setelah provider dipilih, lalu uji webhook, settlement, tracking, dan alur gagal sebelum rilis lebih luas.
+3. **Pembayaran dan tagihan otomatis** — pilih payment gateway setelah beberapa toko pertama berjalan, untuk pembayaran pelanggan dan sewa toko.

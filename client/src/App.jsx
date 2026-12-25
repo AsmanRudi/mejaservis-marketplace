@@ -1,21 +1,59 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { io } from 'socket.io-client';
-import { ArrowRight, ArrowUpRight, Bell, Check, ChevronDown, CircleHelp, Menu, MessageCircle, LogOut, ShoppingCart } from 'lucide-react';
-import { API, roles, pageFromHash, readSession } from './lib.js';
-import { BrandLockup, Modal } from './ui.jsx';
-import { Home } from './pages/Home.jsx';
+import { Bell, Menu, ShoppingCart } from 'lucide-react';
+import { API, attempt, demoAccounts, pageFromHash, readSession } from './lib.js';
+import {
+  AskHost,
+  BrandLockup,
+  Empty,
+  ErrorBoundary,
+  Loading,
+  LoginGate,
+  Modal,
+  StoreContext,
+  Toast,
+  isAdminRole,
+} from './ui.jsx';
+import { Landing, StoreHome } from './pages/Home.jsx';
 import { AuthModal } from './pages/Auth.jsx';
+import { InfoPage } from './pages/Info.jsx';
 import { ServicesPage, ServiceDetail, WarrantyPage } from './pages/Services.jsx';
-import { Marketplace, ProductModal, CartPage, CheckoutModal, OrdersPage, OrderDetail } from './pages/Shop.jsx';
-import { SellerProducts, NewProductModal } from './pages/Seller.jsx';
-import { Dashboard, NotificationPage, ApplyModal, PrefillModal } from './pages/Dashboard.jsx';
-import { DevicePage } from './pages/Business.jsx';
-import { AdminPage } from './pages/Admin.jsx';
+import { CartPage, CheckoutModal, Marketplace, OrderDetail, OrdersPage, ProductModal } from './pages/Shop.jsx';
 import AssistantChat from './AssistantChat.jsx';
 import './assistant-chat.css';
 
+const pick = (load, name) => lazy(() => load().then((module) => ({ default: module[name] })));
+const Dashboard = pick(() => import('./pages/Dashboard.jsx'), 'Dashboard');
+const NotificationPage = pick(() => import('./pages/Dashboard.jsx'), 'NotificationPage');
+const ApplyModal = pick(() => import('./pages/Dashboard.jsx'), 'ApplyModal');
+const SellerProducts = pick(() => import('./pages/Seller.jsx'), 'SellerProducts');
+const DevicePage = pick(() => import('./pages/Business.jsx'), 'DevicePage');
+const AdminPage = pick(() => import('./pages/Admin.jsx'), 'AdminPage');
+
+const resetToken = window.location.hash.match(/^#reset=([a-f0-9]{64})$/)?.[1];
+const gates = {
+  dashboard: ['Ruang saya', 'Masuk untuk melihat servis, pesanan, dan garansi Anda.'],
+  orders: ['Pesanan', 'Masuk untuk melihat pembayaran dan pengiriman pesanan Anda.'],
+  warranty: ['Garansi', 'Masuk untuk melihat garansi dan klaim Anda.'],
+  notifications: ['Notifikasi', 'Masuk untuk membaca kabar servis dan pesanan Anda.'],
+  products: ['Produk saya', 'Masuk dengan akun penjual untuk mengelola produk.'],
+  devices: ['Inventaris', 'Masuk dengan akun bisnis untuk mencatat perangkat tim.'],
+  admin: ['Operasional', 'Masuk sebagai admin untuk mengelola toko.'],
+};
+const roleNav = (role) =>
+  role === 'seller'
+    ? [['products', 'Produk saya'], ['orders', 'Pesanan']]
+    : role.startsWith('technician')
+      ? []
+      : role === 'business'
+        ? [['services', 'Buat servis'], ['devices', 'Inventaris'], ['orders', 'Pesanan']]
+        : isAdminRole(role)
+          ? [['admin', 'Operasional'], ['orders', 'Pesanan']]
+          : [['services', 'Buat servis'], ['orders', 'Pesanan'], ['warranty', 'Garansi']];
+
 function App() {
   const [session, setSession] = useState(readSession);
+  const [meta, setMeta] = useState(null);
   const [activePage, setActivePage] = useState(pageFromHash);
   const [products, setProducts] = useState([]);
   const [services, setServices] = useState([]);
@@ -25,30 +63,39 @@ function App() {
   const [technicians, setTechnicians] = useState([]);
   const [notifications, setNotifications] = useState([]);
   const [toast, setToast] = useState('');
-  const [searchTerm, setSearchTerm] = useState('');
-  const [category, setCategory] = useState('Semua');
-  const [filter, setFilter] = useState('Semua');
-  const [modal, setModal] = useState(null);
+  const [modal, setModal] = useState(resetToken ? { type: 'auth', mode: 'login', resetToken } : null);
   const [loading, setLoading] = useState(true);
   const [apiUp, setApiUp] = useState(true);
   const [assistantOpen, setAssistantOpen] = useState(false);
-  const [servicePrefill, setServicePrefill] = useState('');
+  const [prefill, setPrefill] = useState({ id: 0 });
   const user = session?.user;
   const role = user?.activeRole || user?.roles?.find((r) => r !== 'customer') || 'customer';
-  const isStaff = ['admin', 'super_admin'].includes(role);
+  const store = meta?.store || {};
+  const demo = meta?.mode === 'demo';
+  const landing = !user && !store.storeName && activePage === 'home';
   const cartCount = cart.reduce((sum, row) => sum + row.quantity, 0);
+  const unread = notifications.filter((n) => !n.read).length;
+  const notify = useCallback((message) => setToast(message), []);
+  const login = () => setModal({ type: 'auth', mode: 'login' });
+  const closeModal = () => setModal(null);
+
+  function updateSession(value) {
+    setSession(value);
+    if (value) localStorage.setItem('techcare-session', JSON.stringify(value));
+    else localStorage.removeItem('techcare-session');
+  }
   const apiCall = useCallback(
     async (path, options = {}) => {
-      const headers = {
-        ...(session?.token ? { Authorization: `Bearer ${session.token}` } : {}),
-        ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-        ...(options.headers || {}),
-      };
       const response = await fetch(`${API}${path}`, {
         ...options,
-        cache: options.cache || 'no-store',
-        headers,
+        cache: 'no-store',
+        headers: {
+          ...(session?.token ? { Authorization: `Bearer ${session.token}` } : {}),
+          ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+        },
         body: options.body ? JSON.stringify(options.body) : undefined,
+      }).catch(() => {
+        throw new Error('Tidak dapat terhubung. Periksa internet Anda lalu coba lagi.');
       });
       const data = response.status === 204 ? null : await response.json().catch(() => ({}));
       if (response.status === 401 && session?.token) updateSession(null);
@@ -60,53 +107,69 @@ function App() {
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const [p, c, t] = await Promise.all(
-        ['/products', '/services/categories', '/services/technicians'].map((path) => apiCall(path))
+      const [m, p, c, t] = await Promise.all(
+        ['/meta', '/products', '/services/categories', '/services/technicians'].map((path) =>
+          apiCall(path)
+        )
       );
+      setMeta(m);
       setProducts(p);
       setCategories(c);
       setTechnicians(t);
       setApiUp(true);
       if (session?.token) {
-        const [s, o, cr, n] = await Promise.all([
-          apiCall('/services').catch(() => []),
-          apiCall('/orders').catch(() => []),
-          apiCall('/cart').catch(() => []),
-          apiCall('/notifications').catch(() => []),
-        ]);
-        setServices(Array.isArray(s) ? s : []);
-        setOrders(Array.isArray(o) ? o : []);
-        setNotifications(Array.isArray(n) ? n : []);
+        const [s, o, cr, n] = await Promise.all(
+          ['/services', '/orders', '/cart', '/notifications'].map((path) => apiCall(path))
+        );
+        setServices(s);
+        setOrders(o);
+        setNotifications(n);
         setCart(
           cr
             .map((row) => ({ ...row, product: p.find((item) => item._id === row.productId) }))
             .filter((row) => row.product)
         );
       }
-    } catch {
+    } catch (error) {
+      if (session?.token) notify(error.message);
       setApiUp(false);
     } finally {
       setLoading(false);
     }
-  }, [apiCall, session?.token]);
+  }, [apiCall, session?.token, notify]);
   useEffect(() => {
     refresh();
   }, [refresh]);
   useEffect(() => {
+    if (resetToken) window.history.replaceState(null, '', '#home');
+  }, []);
+  useEffect(() => {
+    document.title = store.storeName || 'MejaServis untuk toko servis HP dan laptop';
+  }, [store.storeName]);
+  useEffect(() => {
+    if (!session?.token) return;
+    // Bila API satu alamat dengan web, Socket.IO juga ada di alamat itu.
     const realtimeUrl =
       import.meta.env.VITE_REALTIME_URL ||
-      (import.meta.env.DEV ? API.replace(/\/api$/, '') : '');
-    if (!session?.token || !realtimeUrl) return;
-    const socket = io(realtimeUrl, { auth: { token: session.token } });
-    socket.on('notification', (message) => {
-      setNotifications((old) => [message, ...old]);
-      notify('Info baru di MejaServis.');
-    });
-    return () => socket.disconnect();
-  }, [session?.token]);
+      (import.meta.env.DEV ? API.replace(/\/api$/, '') : API === '/api' ? window.location.origin : '');
+    const socket = realtimeUrl && io(realtimeUrl, { auth: { token: session.token } });
+    if (socket)
+      socket.on('notification', (message) => {
+        setNotifications((old) => [message, ...old]);
+        notify(message.text || 'Ada kabar baru.');
+      });
+    const timer = setInterval(() => {
+      if (socket?.connected || document.hidden) return;
+      apiCall('/notifications').then(setNotifications, () => {});
+    }, 60000);
+    return () => {
+      clearInterval(timer);
+      if (socket) socket.disconnect();
+    };
+  }, [session?.token, apiCall, notify]);
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(''), 2800);
+    const timer = setTimeout(() => setToast(''), 5000);
     return () => clearTimeout(timer);
   }, [toast]);
   useEffect(() => {
@@ -118,79 +181,58 @@ function App() {
     return () => window.removeEventListener('popstate', onBack);
   }, []);
   useEffect(() => {
-    if (activePage !== 'notifications' || !notifications.some((n) => !n.read)) return;
+    if (!session?.token || activePage !== 'notifications' || !unread) return;
     apiCall('/notifications/read', { method: 'POST' }).catch(() => {});
     return () => setNotifications((old) => old.map((n) => ({ ...n, read: true })));
-  }, [activePage, apiCall, notifications.length]);
+  }, [activePage, apiCall, session?.token, unread]);
+
   const go = (page) => {
     if (page !== activePage) window.history.pushState(null, '', `#${page}`);
+    setModal(null);
     setActivePage(page);
     window.scrollTo(0, 0);
   };
-  function notify(message) {
-    setToast(message);
-  }
-  function updateSession(value) {
-    setSession(value);
-    if (value) localStorage.setItem('techcare-session', JSON.stringify(value));
-    else localStorage.removeItem('techcare-session');
-  }
+  const startService = (values) => {
+    setPrefill({ id: Date.now(), ...values });
+    go('services');
+  };
   async function addToCart(product, quantity = 1) {
-    if (!user) return setModal({ type: 'auth', mode: 'login' });
-    try {
-      await apiCall('/cart', { method: 'POST', body: { productId: product._id, quantity } });
-      await refresh();
-      notify(`${product.name} masuk ke keranjang.`);
-    } catch (e) {
-      notify(e.message);
-    }
-  }
-  async function removeCart(item) {
-    try {
-      await apiCall(`/cart/${item._id}`, { method: 'DELETE' });
-      await refresh();
-    } catch (e) {
-      notify(e.message);
-    }
-  }
-  async function authenticate(payload, mode = 'login') {
-    if (mode === 'reset') return apiCall('/auth/password-reset', { method: 'POST', body: payload });
-    if (mode === 'reset-confirm')
-      return apiCall('/auth/password-reset/confirm', { method: 'POST', body: payload });
-    const result = await apiCall(mode === 'register' ? '/auth/register' : '/auth/login', {
-      method: 'POST',
-      body: payload,
-    });
-    const next =
-      mode === 'register'
-        ? await apiCall('/auth/login', {
-            method: 'POST',
-            body: { email: payload.email, password: payload.password },
-          })
-        : result;
-    updateSession(next);
-    setModal(null);
-    notify(
-      mode === 'register'
-        ? 'Akun berhasil dibuat.'
-        : `Selamat datang, ${next.user.name.split(' ')[0]}.`
+    if (!user) return login();
+    await attempt(
+      notify,
+      async () => {
+        await apiCall('/cart', { method: 'POST', body: { productId: product._id, quantity } });
+        await refresh();
+      },
+      `${product.name} masuk ke keranjang.`
     );
   }
-  async function loginDemo(email) {
-    if (!import.meta.env.DEV) return;
-    try {
-      const result = await apiCall('/auth/demo-login', { method: 'POST', body: { email } });
-      updateSession(result);
-      setModal(null);
-      notify(`Selamat datang, ${result.user.name.split(' ')[0]}.`);
-    } catch (e) {
-      notify(e.message);
-    }
+  async function authenticate(payload, mode) {
+    if (mode === 'reset')
+      return apiCall('/auth/password-reset', { method: 'POST', body: payload });
+    if (mode === 'reset-confirm')
+      return apiCall('/auth/password-reset/confirm', { method: 'POST', body: payload });
+    if (mode === 'register')
+      await apiCall('/auth/register', {
+        method: 'POST',
+        body: { name: payload.name, email: payload.email, password: payload.password, phone: payload.phone },
+      });
+    const next = await apiCall('/auth/login', {
+      method: 'POST',
+      body: { email: payload.email, password: payload.password },
+    });
+    updateSession(next);
+    setModal(null);
+    if (activePage === 'home') go('dashboard');
+    notify(mode === 'register' ? 'Akun berhasil dibuat.' : `Selamat datang, ${next.user.name}.`);
   }
+  const loginDemo = (email) =>
+    attempt(notify, async () => {
+      updateSession(await apiCall('/auth/demo-login', { method: 'POST', body: { email } }));
+      go('dashboard');
+    });
   async function logout() {
-    try {
-      if (session?.token) await apiCall('/auth/logout', { method: 'POST' });
-    } catch {}
+    await apiCall('/auth/logout', { method: 'POST' }).catch(() => {});
     updateSession(null);
     setServices([]);
     setOrders([]);
@@ -198,472 +240,312 @@ function App() {
     setNotifications([]);
     go('home');
   }
-  const shownProducts = useMemo(
-    () =>
-      products.filter(
-        (p) =>
-          (category === 'Semua' || p.category === category) &&
-          (!searchTerm ||
-            `${p.name} ${p.description} ${p.category}`
-              .toLowerCase()
-              .includes(searchTerm.toLowerCase()))
-      ),
-    [products, category, searchTerm]
+
+  const links = landing
+    ? []
+    : [
+        ['home', 'Beranda'],
+        ['services', 'Servis'],
+        ['marketplace', 'Belanja'],
+      ];
+  const sections = [
+    ['simulasi', 'Simulasi'],
+    ['fitur', 'Fitur'],
+    ['tanya', 'Tanya jawab'],
+  ];
+  const subnav = user ? [['dashboard', 'Ringkasan'], ...roleNav(role)] : [];
+  const navButton = ([id, label]) => (
+    <button key={id} aria-current={activePage === id ? 'page' : undefined} onClick={() => go(id)}>
+      {label}
+    </button>
   );
-  const navItems =
-    role === 'seller'
-      ? [
-          ['overview', 'Ringkasan'],
-          ['products', 'Produk saya'],
-          ['orders', 'Pesanan'],
-        ]
-      : role.includes('technician')
-        ? [
-            ['services', 'Tugas servis'],
-            ['orders', 'Pendapatan'],
-          ]
-        : role === 'business'
-          ? [
-              ['services', 'Servis perusahaan'],
-              ['devices', 'Inventaris'],
-            ]
-          : isStaff
-            ? [
-                ['overview', 'Ringkasan'],
-                ['services', 'Servis'],
-                ['orders', 'Pesanan'],
-                ['admin', 'Operasional'],
-              ]
-            : [
-                ['services', 'Servis saya'],
-                ['orders', 'Pesanan saya'],
-                ['warranty', 'Garansi & klaim'],
-              ];
-  return (
-    <div className="app-shell">
-      <div className="announcement">
-        <span>MEJASERVIS PADANG</span>
-        <i /> Perangkat sehat, hati tenang{' '}
-        <span className="announcement-right">
-          Layanan tersedia di Padang, Sumatera Barat <ArrowUpRight size={12} />
-        </span>
-      </div>
-      <header className="site-header">
-        <a
-          className="wordmark"
-          href="#"
-          onClick={(e) => {
-            e.preventDefault();
-            go('home');
-          }}
-        >
-          <BrandLockup />
-        </a>
-        <nav className="main-nav">
-          <button className={activePage === 'home' ? 'selected' : ''} onClick={() => go('home')}>
-            Beranda
-          </button>
-          <button
-            className={activePage === 'services' ? 'selected' : ''}
-            onClick={() => go('services')}
-          >
-            Servis perangkat
-          </button>
-          <button
-            className={activePage === 'marketplace' ? 'selected' : ''}
-            onClick={() => go('marketplace')}
-          >
-            Marketplace
-          </button>
-          {user && (
-            <button
-              className={activePage === 'dashboard' ? 'selected' : ''}
-              onClick={() => go('dashboard')}
-            >
-              Ruang saya
-            </button>
-          )}
-        </nav>
-        <div className="header-actions">
-          <button
-            className="icon-button mobile-menu"
-            aria-label="Buka menu"
-            onClick={() => setModal({ type: 'menu' })}
-          >
-            <Menu size={19} />
-          </button>
-          <button
-            className="icon-button notification-button"
-            aria-label="Notifikasi"
-            onClick={() => go(user ? 'notifications' : 'dashboard')}
-          >
-            <Bell size={18} />
-            {notifications.filter((n) => !n.read).length > 0 && (
-              <span className="notification-dot" />
-            )}
-          </button>
-          <button
-            className="icon-button cart-button"
-            aria-label="Keranjang"
-            onClick={() => go('cart')}
-          >
-            <ShoppingCart size={19} />
-            {cartCount > 0 && <span className="cart-count">{cartCount}</span>}
-          </button>
-          {user ? (
-            <>
-              <button className="profile-chip" onClick={() => go('dashboard')}>
-                <span className="avatar">{user.name.slice(0, 1).toUpperCase()}</span>
-                <span className="profile-copy">
-                  <b>{user.name.split(' ')[0]}</b>
-                  <small>{roles[role]}</small>
-                </span>
-                <ChevronDown size={13} />
-              </button>
-              <button
-                className="button button-logout"
-                aria-label="Keluar dari akun"
-                title="Keluar dari akun"
-                onClick={logout}
-              >
-                <LogOut size={15} />
-                <span>Keluar</span>
-              </button>
-            </>
-          ) : (
-            <button
-              className="button button-dark button-small"
-              onClick={() => setModal({ type: 'auth', mode: 'login' })}
-            >
-              Masuk <ArrowRight size={14} />
-            </button>
-          )}
-        </div>
-      </header>
-      {!apiUp && (
-        <div className="connection-note">
-          <CircleHelp size={16} />{' '}
-          {import.meta.env.DEV
-            ? 'API belum terhubung. Jalankan server MongoDB dan `npm run dev` untuk memakai alur interaktif.'
-            : 'Layanan sedang tidak dapat dihubungi. Periksa koneksi Anda atau coba beberapa saat lagi.'}
-        </div>
-      )}
-      <main>
-        {activePage === 'home' && (
-          <Home
-            products={products}
-            onStart={() => go('services')}
-            onShop={() => go('marketplace')}
-            onProduct={(p) => setModal({ type: 'product', product: p })}
-            apiUp={apiUp}
-            onDemo={(email) => setModal({ type: 'auth', mode: 'login', email })}
-          />
-        )}
-        {activePage === 'services' && (
-          <ServicesPage
-            user={user}
-            initialComplaint={servicePrefill}
-            onClearPrefill={() => setServicePrefill('')}
-            products={categories}
-            technicians={technicians}
-            requests={services}
-            onLogin={() => setModal({ type: 'auth', mode: 'login' })}
-            onCreate={async (body) => {
-              const x = await apiCall('/services', { method: 'POST', body });
-              await refresh();
-              notify(`${x.requests?.length || 1} tiket servis dibuat.`);
-              go('dashboard');
-            }}
-            onOpen={(id) => setModal({ type: 'service-detail', id })}
-          />
-        )}
-        {activePage === 'marketplace' && (
-          <Marketplace
-            products={shownProducts}
-            categories={products.map((p) => p.category)}
-            selectedCategory={category}
-            onCategory={setCategory}
-            search={searchTerm}
-            onSearch={setSearchTerm}
-            onProduct={(p) => setModal({ type: 'product', product: p })}
-            onAdd={addToCart}
-          />
-        )}
-        {activePage === 'cart' && (
-          <CartPage
-            cart={cart}
-            onRemove={removeCart}
-            onCheckout={() =>
-              user ? setModal({ type: 'checkout' }) : setModal({ type: 'auth', mode: 'login' })
-            }
-            onShop={() => go('marketplace')}
-          />
-        )}
-        {activePage === 'dashboard' && (
-          <Dashboard
-            user={user}
-            role={role}
-            navItems={navItems}
-            services={services}
-            orders={orders}
-            apiCall={apiCall}
-            notify={notify}
-            onAssistant={() => setAssistantOpen(true)}
-            onLogin={() => setModal({ type: 'auth', mode: 'login' })}
-            onNavigate={(page) => go(page)}
-            onModal={setModal}
-            onRefresh={refresh}
-            onUser={(updatedUser) => updateSession({ ...session, user: updatedUser })}
-            onRole={async (activeRole) => {
-              try {
-                const r = await apiCall('/auth/profile', { method: 'PATCH', body: { activeRole } });
-                updateSession({ ...session, user: r.user });
-              } catch (e) {
-                notify(e.message);
-              }
-            }}
-          />
-        )}
-        {activePage === 'orders' && (
-          <OrdersPage
-            user={user}
-            orders={orders}
-            apiCall={apiCall}
-            refresh={refresh}
-            onLogin={() => setModal({ type: 'auth', mode: 'login' })}
-            onDetail={(o) => setModal({ type: 'order-detail', order: o })}
-          />
-        )}
-        {activePage === 'products' && (
-          <SellerProducts
-            user={user}
-            apiCall={apiCall}
-            products={products.filter((p) => p.sellerId === user?.id)}
-            refresh={refresh}
-            notify={notify}
-            onLogin={() => setModal({ type: 'auth', mode: 'login' })}
-          />
-        )}
-        {activePage === 'notifications' && (
-          <NotificationPage notifications={notifications} onBack={() => go('dashboard')} />
-        )}
-        {activePage === 'devices' && (
-          <DevicePage
-            user={user}
-            apiCall={apiCall}
-            notify={notify}
-            onLogin={() => setModal({ type: 'auth', mode: 'login' })}
-            onNewService={(d) => {
-              go('services');
-            }}
-          />
-        )}
-        {activePage === 'admin' && <AdminPage user={user} apiCall={apiCall} notify={notify} />}
-        {activePage === 'warranty' && (
-          <WarrantyPage
-            user={user}
-            apiCall={apiCall}
-            onLogin={() => setModal({ type: 'auth', mode: 'login' })}
-          />
-        )}
-      </main>
-      <Footer
-        onShop={() => go('marketplace')}
-        onService={() => go('services')}
-        onAssistant={() => setAssistantOpen(true)}
-      />
-      <AssistantChat
-        open={assistantOpen}
-        onOpen={() => setAssistantOpen(true)}
-        onClose={() => setAssistantOpen(false)}
-        onStartService={(summary) => {
-          setServicePrefill(summary || '');
-          setAssistantOpen(false);
-          go('services');
+  const sectionButton = ([id, label]) => (
+    <button
+      key={id}
+      onClick={() => {
+        setModal(null);
+        setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' }));
+      }}
+    >
+      {label}
+    </button>
+  );
+  const shared = { user, role, apiCall, notify, refresh, demo };
+  const openService = (id) => setModal({ type: 'service', id });
+  const openOrder = (order) => setModal({ type: 'order', order });
+  const openProduct = (product) => setModal({ type: 'product', product });
+  const content = {
+    home: () =>
+      !meta ? (
+        loading ? (
+          <div className="page">
+            <Loading />
+          </div>
+        ) : (
+          <div className="page">
+            <Empty
+              title="Layanan belum dapat dihubungi"
+              text="Periksa internet Anda, lalu coba lagi."
+              action="Coba lagi"
+              onAction={refresh}
+            />
+          </div>
+        )
+      ) : store.storeName || user ? (
+        <StoreHome
+          products={products}
+          categories={categories}
+          technicians={technicians}
+          onStart={() => go('services')}
+          onShop={() => go('marketplace')}
+          onProduct={openProduct}
+          onAdd={addToCart}
+        />
+      ) : (
+        <Landing onDemo={() => (demoAccounts.length ? login() : go('services'))} />
+      ),
+    services: () => (
+      <ServicesPage
+        key={prefill.id}
+        user={user}
+        prefill={prefill}
+        categories={categories}
+        technicians={technicians}
+        requests={services}
+        notify={notify}
+        onLogin={login}
+        onOpen={openService}
+        onCreate={async (body) => {
+          const result = await apiCall('/services', { method: 'POST', body });
+          await refresh();
+          notify(`${result.requests.length} tiket servis dibuat.`);
+          setPrefill({ id: Date.now() });
+          go('dashboard');
         }}
       />
-      {modal && (
-        <Modal onClose={() => setModal(null)}>
-          {modal.type === 'auth' ? (
-            <AuthModal
-              mode={modal.mode}
-              email={modal.email}
-              onMode={(mode) => setModal({ ...modal, mode })}
-              onSubmit={async (body, mode) => {
-                try {
-                  const result = await authenticate(body, mode);
-                  if (mode.startsWith('reset')) notify(result.message);
-                  return result;
-                } catch (e) {
-                  notify(e.message);
-                  if (mode.startsWith('reset')) throw e;
-                }
-              }}
-              onDemo={loginDemo}
-            />
-          ) : modal.type === 'apply-role' ? (
-            <ApplyModal
-              role={modal.role || 'seller'}
-              apiCall={apiCall}
-              notify={notify}
-              onClose={() => setModal(null)}
-            />
-          ) : modal.type === 'new-product' ? (
-            <NewProductModal
-              apiCall={apiCall}
-              refresh={refresh}
-              notify={notify}
-              onClose={() => setModal(null)}
-            />
-          ) : modal.type === 'service-detail' ? (
-            <ServiceDetail
-              id={modal.id}
-              apiCall={apiCall}
-              refresh={refresh}
-              user={user}
-              onClose={() => setModal(null)}
-              notify={notify}
-            />
-          ) : modal.type === 'product' ? (
-            <ProductModal
-              apiCall={apiCall}
-              product={modal.product}
-              onClose={() => setModal(null)}
-              onAdd={(p) => {
-                addToCart(p, p._quantity || 1);
-                setModal(null);
-              }}
-            />
-          ) : modal.type === 'checkout' ? (
-            <CheckoutModal
-              cart={cart}
-              apiCall={apiCall}
-              onClose={() => setModal(null)}
-              onDone={async () => {
-                setModal(null);
-                await refresh();
-                go('orders');
-                notify('Pesanan dibuat. Selesaikan pembayaran sandbox di halaman pesanan.');
-              }}
-            />
-          ) : modal.type === 'order-detail' ? (
-            <OrderDetail
-              order={orders.find((o) => o._id === modal.order._id) || modal.order}
-              apiCall={apiCall}
-              refresh={refresh}
-              user={user}
-              onClose={() => setModal(null)}
-              notify={notify}
-            />
-          ) : modal.type === 'menu' ? (
-            <div className="mobile-nav-sheet">
-              <button
-                onClick={() => {
-                  go('home');
-                  setModal(null);
-                }}
-              >
-                Beranda
+    ),
+    marketplace: () => (
+      <Marketplace
+        products={products}
+        loading={loading}
+        onProduct={openProduct}
+        onAdd={addToCart}
+        onApply={() => (user ? setModal({ type: 'apply', role: 'seller' }) : login())}
+        canApply={!user?.roles.includes('seller')}
+      />
+    ),
+    cart: () => (
+      <CartPage
+        cart={cart}
+        onRemove={(item) =>
+          attempt(notify, async () => {
+            await apiCall(`/cart/${item._id}`, { method: 'DELETE' });
+            await refresh();
+          })
+        }
+        onCheckout={() => setModal({ type: 'checkout' })}
+        onShop={() => go('marketplace')}
+      />
+    ),
+    dashboard: () => (
+      <Dashboard
+        {...shared}
+        services={services}
+        orders={orders}
+        loading={loading}
+        onNavigate={go}
+        onService={openService}
+        onOrder={openOrder}
+        onApply={() => setModal({ type: 'apply' })}
+        onLogout={logout}
+        onUser={(updated) => updateSession({ ...session, user: updated })}
+      />
+    ),
+    orders: () => (
+      <OrdersPage {...shared} orders={orders} loading={loading} onDetail={openOrder} onShop={() => go('marketplace')} />
+    ),
+    products: () => <SellerProducts {...shared} />,
+    notifications: () => <NotificationPage notifications={notifications} />,
+    devices: () => (
+      <DevicePage
+        {...shared}
+        onNewService={(d) => startService({ brand: d.brand, model: d.model, deviceType: d.type, business: true })}
+      />
+    ),
+    admin: () =>
+      isAdminRole(role) ? (
+        <AdminPage {...shared} onService={openService} onOrder={openOrder} />
+      ) : (
+        <div className="page">
+          <Empty title="Halaman ini untuk admin" text="Pilih peran admin di Ringkasan bila akun Anda memilikinya." />
+        </div>
+      ),
+    warranty: () => <WarrantyPage {...shared} />,
+  };
+  const gate = !user && gates[activePage];
+
+  return (
+    <StoreContext.Provider value={store}>
+      <a className="skip" href="#isi" onClick={(e) => { e.preventDefault(); document.getElementById('isi').focus(); }}>
+        Langsung ke isi
+      </a>
+      <header className="site-header">
+        <div className="wrap">
+          <button className="brand-button" onClick={() => go('home')} aria-label="Ke beranda">
+            <BrandLockup />
+          </button>
+          <nav className="main-nav" aria-label="Utama">
+            {landing ? sections.map(sectionButton) : links.map(navButton)}
+          </nav>
+          <div className="header-actions">
+            {!landing && (
+              <button className="icon-button" aria-label={`Keranjang, ${cartCount} barang`} onClick={() => go('cart')}>
+                <ShoppingCart size={23} />
+                {cartCount > 0 && <span className="count">{cartCount}</span>}
               </button>
-              <button
-                onClick={() => {
-                  go('services');
-                  setModal(null);
-                }}
-              >
-                Servis perangkat
-              </button>
-              <button
-                onClick={() => {
-                  go('marketplace');
-                  setModal(null);
-                }}
-              >
-                Marketplace
-              </button>
-              <button
-                onClick={() => {
-                  go('dashboard');
-                  setModal(null);
-                }}
-              >
-                Ruang saya
-              </button>
-              {user && (
-                <button
-                  onClick={() => {
-                    setModal(null);
-                    logout();
-                  }}
-                >
-                  Keluar dari akun
+            )}
+            {user ? (
+              <>
+                <button className="icon-button" aria-label={`Notifikasi, ${unread} belum dibaca`} onClick={() => go('notifications')}>
+                  <Bell size={23} />
+                  {unread > 0 && <span className="count">{unread > 99 ? '99+' : unread}</span>}
                 </button>
-              )}
-            </div>
-          ) : (
-            <PrefillModal device={modal.device} onClose={() => setModal(null)} />
-          )}
+                <button className="btn header-account" onClick={() => go('dashboard')}>
+                  {user.name.split(' ')[0]}
+                </button>
+              </>
+            ) : (
+              <button className="btn btn-primary" onClick={login}>
+                Masuk
+              </button>
+            )}
+            <button className="icon-button menu-button" aria-label="Buka menu" onClick={() => setModal({ type: 'menu' })}>
+              <Menu size={25} />
+            </button>
+          </div>
+        </div>
+      </header>
+      {user && (
+        <nav className="subnav" aria-label="Akun">
+          <div className="wrap">{subnav.map(navButton)}</div>
+        </nav>
+      )}
+      {!apiUp && meta && (
+        <p className="notice" role="alert">
+          Sambungan terputus.{' '}
+          <button className="link" onClick={refresh}>
+            Coba lagi
+          </button>
+        </p>
+      )}
+      <main id="isi" tabIndex={-1}>
+        <ErrorBoundary key={activePage}>
+          <Suspense
+            fallback={
+              <div className="page">
+                <Loading />
+              </div>
+            }
+          >
+            {gate ? (
+              <LoginGate title={gate[0]} description={gate[1]} onLogin={login} />
+            ) : content[activePage] ? (
+              content[activePage]()
+            ) : (
+              <InfoPage page={activePage} policies={meta?.policies} />
+            )}
+          </Suspense>
+        </ErrorBoundary>
+      </main>
+      <Footer onNavigate={go} landing={landing} />
+      {!landing && role === 'customer' && (
+        <AssistantChat
+          open={assistantOpen}
+          onOpen={() => setAssistantOpen(true)}
+          onClose={() => setAssistantOpen(false)}
+          onStartService={(summary) => {
+            setAssistantOpen(false);
+            startService({ complaint: (summary || '').slice(0, 1500) });
+          }}
+        />
+      )}
+      {modal && (
+        <Modal onClose={closeModal} wide={['service', 'order', 'product'].includes(modal.type)}>
+          <Suspense fallback={<Loading />}>
+            {modal.type === 'auth' && (
+              <AuthModal
+                mode={modal.mode}
+                resetToken={modal.resetToken}
+                canReset={meta?.passwordReset}
+                onMode={(mode) => setModal({ type: 'auth', mode })}
+                onSubmit={authenticate}
+                onDemo={loginDemo}
+              />
+            )}
+            {modal.type === 'apply' && <ApplyModal {...shared} initialRole={modal.role} onClose={closeModal} />}
+            {modal.type === 'service' && <ServiceDetail {...shared} id={modal.id} />}
+            {modal.type === 'product' && (
+              <ProductModal
+                apiCall={apiCall}
+                product={modal.product}
+                onAdd={(product, quantity) => {
+                  closeModal();
+                  addToCart(product, quantity);
+                }}
+              />
+            )}
+            {modal.type === 'checkout' && (
+              <CheckoutModal
+                cart={cart}
+                apiCall={apiCall}
+                demo={demo}
+                onDone={async () => {
+                  await refresh();
+                  go('orders');
+                  notify('Pesanan dibuat. Lanjutkan ke pembayaran.');
+                }}
+              />
+            )}
+            {modal.type === 'order' && (
+              <OrderDetail
+                {...shared}
+                order={orders.find((o) => o._id === modal.order._id) || modal.order}
+              />
+            )}
+            {modal.type === 'menu' && (
+              <nav className="menu-sheet" aria-label="Menu">
+                {landing ? sections.map(sectionButton) : [...links, ...subnav.filter(([id]) => id !== 'services')].map(navButton)}
+                {user && <button onClick={logout}>Keluar</button>}
+              </nav>
+            )}
+          </Suspense>
         </Modal>
       )}
-      {toast && (
-        <div className="toast" role="status">
-          <span className="toast-check">
-            <Check size={14} />
-          </span>
-          {toast}
-        </div>
-      )}
-      {loading && (
-        <div className="loading-pill">
-          <span className="spinner" /> Menyambungkan layanan
-        </div>
-      )}
-    </div>
+      <AskHost />
+      <Toast message={toast} />
+    </StoreContext.Provider>
   );
 }
 
-function Footer({ onShop, onService, onAssistant }) {
+function Footer({ onNavigate, landing }) {
+  const links = [
+    ...(landing ? [] : [['services', 'Servis'], ['marketplace', 'Belanja']]),
+    ['contact', 'Kontak'],
+    ['terms', 'Ketentuan layanan'],
+    ['privacy', 'Kebijakan privasi'],
+  ];
   return (
     <footer className="site-footer">
-      <div className="footer-top">
-        <div className="footer-brand">
-          <a className="wordmark" href="#" onClick={(e) => e.preventDefault()}>
-            <BrandLockup />
-          </a>
-          <p>Peduli pada perangkat, hadir untuk orang-orang di Padang.</p>
-        </div>
-        <div className="footer-col">
-          <b>LAYANAN</b>
-          <button onClick={onService}>Servis HP & laptop</button>
-          <button onClick={onService}>Servis perusahaan</button>
-          <button onClick={onService}>Garansi perbaikan</button>
-        </div>
-        <div className="footer-col">
-          <b>MARKETPLACE</b>
-          <button onClick={onShop}>Perangkat pilihan</button>
-          <button onClick={onShop}>Aksesori</button>
-          <button onClick={onShop}>Seller lokal</button>
-        </div>
-        <div className="footer-col footer-contact">
-          <b>BANTUAN MEJASERVIS</b>
-          <span>Padang, Sumatera Barat</span>
-          <button onClick={onAssistant}>
-            Tanya asisten MejaServis <MessageCircle size={14} />
-          </button>
-          <span>Senin – Sabtu, 09.00 – 18.00 WIB</span>
-        </div>
-      </div>
-      <div className="footer-bottom">
-        <span>© 2026 MejaServis Padang. Dibuat dengan perhatian. Programer Rudi Asman Salim.</span>
-        <div>
-          <span>Privasi Anda penting</span>
-          <i />
-          <span>Ketentuan layanan</span>
-          <i />
-          <span className="footer-location">
-            <span className="online-dot" /> Beroperasi di Padang
-          </span>
-        </div>
+      <div className="wrap">
+        <BrandLockup />
+        <nav aria-label="Kaki halaman">
+          {links.map(([id, label]) => (
+            <button key={id} onClick={() => onNavigate(id)}>
+              {label}
+            </button>
+          ))}
+        </nav>
+        <small>MejaServis, dibuat oleh Rudi Asman Salim</small>
       </div>
     </footer>
   );

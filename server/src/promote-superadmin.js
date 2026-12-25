@@ -16,10 +16,6 @@ if (!initialPassword || initialPassword.length < 12)
 if (!confirmedEmail || confirmedEmail !== configuredEmail)
   throw new Error('Pass the exact SUPER_ADMIN_EMAIL as the command argument to confirm the target.');
 
-const mongoHost = new URL(process.env.MONGO_URI).hostname;
-if (['localhost', '127.0.0.1', '::1'].includes(mongoHost))
-  throw new Error('Refusing to promote an account against a local MongoDB host.');
-
 try {
   await mongoose.connect(process.env.MONGO_URI);
   const account = await Account.findOne({ email: configuredEmail }).select('_id roles activeRole');

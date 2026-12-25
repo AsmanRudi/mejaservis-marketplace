@@ -1,1195 +1,710 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ArrowRight, BadgeCheck, Bell, Check, CircleHelp, CreditCard, FileCheck2, Plus, ShieldCheck, Store, UserRound, Wrench } from 'lucide-react';
-import { API, money, displayEmail, roles, methods, statuses, whatsappStatuses } from '../lib.js';
-import { Field, PageTitle, Empty } from '../ui.jsx';
+import { useState } from 'react';
+import { attempt, compressPhoto, date, dateTime, deviceTypes, displayEmail, methods, money, paymentLabels, paymentMethods, roles, shortId, statuses, whatsappStatuses } from '../lib.js';
+import { BrandLockup, Field, List, Loading, PageTitle, Panel, Pill, Row, Stats, ask, deviceName, useLoad } from '../ui.jsx';
 
-export function AdminPage({ user, apiCall, notify }) {
-  const [tab, setTab] = useState('overview'),
-    [data, setData] = useState(null),
-    [reports, setReports] = useState(null),
-    [applications, setApplications] = useState([]),
-    [disputes, setDisputes] = useState([]),
-    [payments, setPayments] = useState([]),
-    [audit, setAudit] = useState([]),
-    [notificationLogs, setNotificationLogs] = useState([]),
-    [serviceRequests, setServiceRequests] = useState([]),
-    [serviceTechnicians, setServiceTechnicians] = useState([]),
-    [users, setUsers] = useState([]),
-    [settings, setSettings] = useState({}),
-    [loading, setLoading] = useState(false),
-    [error, setError] = useState('');
-  const load = useCallback(async () => {
-    if (!user) return;
-    setLoading(true);
-    try {
-      const [a, d, l, pay, o, u, r, n, s, t] = await Promise.all([
-        apiCall('/admin/overview'),
-        apiCall('/role-applications'),
-        apiCall('/admin/disputes'),
-        apiCall('/admin/payments'),
-        apiCall('/admin/audit'),
-        apiCall('/admin/users'),
-        apiCall('/admin/reports'),
-        apiCall('/admin/notifications?limit=50'),
-        apiCall('/services'),
-        apiCall('/services/technicians'),
-      ]);
-      setData(a);
-      setSettings(a.settings);
-      setApplications(d);
-      setDisputes(l);
-      setPayments(pay);
-      setAudit(o);
-      setUsers(u);
-      setReports(r);
-      setNotificationLogs(n);
-      setServiceRequests(s);
-      setServiceTechnicians(t);
-      setError('');
-    } catch (e) {
-      setError(e.message);
-    } finally {
-      setLoading(false);
-    }
-  }, [apiCall, user]);
-  useEffect(() => {
-    load();
-  }, [load]);
-  async function decision(id, decision) {
-    try {
-      await apiCall(`/role-applications/${id}`, { method: 'PATCH', body: { decision } });
-      notify(`Pengajuan ${decision === 'approve' ? 'disetujui' : 'ditolak'}.`);
-      await load();
-    } catch (e) {
-      notify(e.message);
-    }
-  }
-  async function save(e) {
-    e.preventDefault();
-    try {
-      const value = await apiCall('/admin/settings', { method: 'PATCH', body: settings });
-      setSettings(value);
-      notify('Konfigurasi berhasil disimpan.');
-    } catch (e) {
-      notify(e.message);
-    }
-  }
-  async function resolve(id, status) {
-    const resolution = prompt('Catatan penanganan sengketa (opsional)') || '';
-    try {
-      await apiCall(`/admin/disputes/${id}`, { method: 'PATCH', body: { status, resolution } });
-      await load();
-    } catch (e) {
-      notify(e.message);
-    }
-  }
-  async function retryWhatsApp(id) {
-    try {
-      await apiCall(`/admin/notifications/${id}/retry`, { method: 'POST', body: {} });
-      notify('Percobaan pengiriman WhatsApp selesai.');
-      await load();
-    } catch (e) {
-      notify(e.message);
-    }
-  }
-  async function assignService(id, technicianId) {
-    try {
-      await apiCall(`/services/${id}/assign`, { method: 'POST', body: { technicianId } });
-      notify('Teknisi ditugaskan; pelanggan menerima pembaruan status.');
-      await load();
-    } catch (e) {
-      notify(e.message);
-    }
-  }
-  if (!user)
-    return (
-      <div className="inner-page">
-        <PageTitle
-          kicker="OPERASIONAL"
-          title={
-            <>
-              Operasional terjaga.
-              <br />
-              <em>Dengan jejak yang jelas.</em>
-            </>
-          }
-          description="Masuk sebagai admin untuk mengelola marketplace demo."
-        />
-      </div>
-    );
+const groups = {
+  'Perlu ditangani': {
+    assignments: ['Penugasan servis', Assignments],
+    payments: ['Pembayaran', Payments],
+    payouts: ['Pencairan saldo', Payouts],
+    roles: ['Pengajuan peran', Applications],
+    claims: ['Klaim garansi', Claims],
+    disputes: ['Sengketa', Disputes],
+  },
+  Toko: {
+    store: ['Profil toko', StoreProfile],
+    categories: ['Jenis servis dan harga', Categories],
+    policies: ['Kebijakan', Policies],
+  },
+  Orang: {
+    technicians: ['Teknisi', Technicians],
+    sellers: ['Penjual', Sellers],
+    users: ['Pengguna', Users],
+  },
+  Catatan: {
+    reports: ['Laporan', Reports],
+    notifications: ['Pesan WhatsApp', WhatsAppLog],
+    audit: ['Jejak perubahan', Audit],
+  },
+};
+const sections = Object.assign({}, ...Object.values(groups));
+
+export function AdminPage(props) {
+  const [tab, setTab] = useState('assignments');
+  const View = sections[tab][1];
   return (
-    <div className="inner-page admin-page">
-      <PageTitle
-        kicker="PUSAT OPERASIONAL"
-        title={
-          <>
-            Menjaga kepercayaan.
-            <br />
-            <em>Menjaga setiap proses.</em>
-          </>
-        }
-        description="Moderasi akun, periksa sengketa, dan kelola aturan platform dengan audit trail yang tidak dapat dihapus dari dashboard."
-      />
-      <div className="admin-kpi-grid">
-        {[
-          ['PENGGUNA', data?.users, 'Terdaftar di demo'],
-          ['TIKET SERVIS', data?.requests, 'Tersimpan dalam sistem'],
-          ['PESANAN', data?.orders, 'Transaksi sandbox'],
-          ['VOLUME SANDBOX', money(data?.sandboxVolume), 'Tidak mewakili dana nyata'],
-          ['PENGAJUAN PERAN', data?.pendingApplications, 'Menunggu pemeriksaan'],
-          ['SENGKETA AKTIF', data?.openDisputes, 'Perlu ditinjau'],
-        ].map(([label, val, sub], i) => (
-          <div className={`admin-kpi admin-kpi-${i % 4}`} key={label}>
-            <span>{label}</span>
-            <b>{val ?? '—'}</b>
-            <small>{sub}</small>
-          </div>
-        ))}
-      </div>
-      <div className="admin-console">
-        <div className="admin-tabs">
-          {[
-            ['overview', 'Ikhtisar'],
-            ['assignments', 'Penugasan servis'],
-            ['roles', 'Persetujuan peran'],
-            ['categories', 'Kategori servis'],
-            ['sellers', 'Verifikasi seller'],
-            ['technicians', 'Verifikasi teknisi'],
-            ['claims', 'Klaim garansi'],
-            ['payments', 'Pembayaran'],
-            ['disputes', 'Sengketa'],
-            ['users', 'Pengguna'],
-            ['settings', 'Kebijakan'],
-            ['reports', 'Laporan'],
-            ['notifications', 'Notifikasi WA'],
-            ['audit', 'Jejak audit'],
-          ].map(([id, label]) => (
-            <button className={tab === id ? 'active' : ''} key={id} onClick={() => setTab(id)}>
-              {label}
-              {id === 'roles' && applications.filter((a) => a.status === 'pending').length > 0 && (
-                <i>{applications.filter((a) => a.status === 'pending').length}</i>
-              )}
-            </button>
-          ))}
+    <div className="page">
+      <PageTitle title="Operasional" />
+      <div className="admin">
+        <div className="admin-select">
+          <Field label="Bagian" value={tab} onChange={setTab} options={Object.fromEntries(Object.entries(sections).map(([id, [label]]) => [id, label]))} />
         </div>
-        {error && <p className="form-error admin-error">{error}</p>}
-        {loading && (
-          <div className="admin-loading">
-            <span className="spinner" /> Menyegarkan data operasional
-          </div>
-        )}
-        {tab === 'overview' && (
-          <div className="admin-overview-tab">
-            <div className="admin-welcome-note">
-              <span>
-                <ShieldCheck size={21} />
-              </span>
-              <div>
-                <b>Jejak setiap keputusan, selalu tercatat.</b>
-                <small>
-                  Persetujuan penawaran dan aktivitas admin disimpan pada riwayat yang tidak dapat
-                  diedit lewat antarmuka.
-                </small>
-              </div>
+        <nav className="admin-nav" aria-label="Bagian operasional">
+          {Object.entries(groups).map(([name, items]) => (
+            <div key={name}>
+              <h2>{name}</h2>
+              {Object.entries(items).map(([id, [label]]) => (
+                <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>
+                  {label}
+                </button>
+              ))}
             </div>
-            <div className="admin-overview-columns">
-              <div>
-                <b className="tiny-label">TINDAKAN CEPAT</b>
-                {[
-                  ['roles', 'Tinjau pengajuan peran', 'Seller dan teknisi mitra'],
-                  ['disputes', 'Periksa sengketa terbuka', 'Dokumentasikan penyelesaian'],
-                  ['settings', 'Tinjau kebijakan platform', 'Garansi, komisi, pembatalan'],
-                ].map(([id, t, s]) => (
-                  <button className="admin-action-row" key={id} onClick={() => setTab(id)}>
-                    <span>
-                      <b>{t}</b>
-                      <small>{s}</small>
-                    </span>
-                    <ArrowRight size={15} />
+          ))}
+        </nav>
+        <div className="admin-content">
+          <View {...props} />
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// Memuat daftar dan menyediakan satu cara mengirim perubahan lalu memuat ulang.
+function useAdminList({ apiCall, notify, refresh }, path) {
+  const source = useLoad(apiCall, path);
+  const send = (url, method, body, message) =>
+    attempt(
+      notify,
+      async () => {
+        await apiCall(url, { method, body });
+        await Promise.all([source.reload(), refresh()]);
+      },
+      message
+    );
+  return [source, send];
+}
+const reasonField = (label, minLength = 5, extra) => ({ name: 'reason', label, type: 'textarea', minLength, maxLength: 500, required: true, ...extra });
+
+function Assignments(props) {
+  const [source, send] = useAdminList(props, '/services');
+  const technicians = useLoad(props.apiCall, '/services/technicians');
+  async function assign(row) {
+    const able = (technicians.data || []).filter((t) => t.methods?.includes(row.method));
+    if (!able.length) return props.notify('Belum ada teknisi terverifikasi untuk cara servis ini.');
+    const values = await ask({
+      title: `Tugaskan ${deviceName(row)}`,
+      text: 'Bentrok jadwal diperiksa otomatis.',
+      fields: [{ name: 'technicianId', label: 'Teknisi', value: able[0].userId, options: Object.fromEntries(able.map((t) => [t.userId, t.user?.name || 'Teknisi'])) }],
+      confirm: 'Tugaskan',
+    });
+    if (values) send(`/services/${row._id}/assign`, 'POST', values, 'Teknisi ditugaskan.');
+  }
+  return (
+    <Panel title="Penugasan servis" text="Permintaan yang belum dikerjakan teknisi.">
+      <List
+        source={{ ...source, data: source.data?.filter((s) => s.status === 'requested') }}
+        empty={{ title: 'Semua permintaan sudah ditugaskan', text: 'Permintaan baru muncul di sini.' }}
+      >
+        {(s) => (
+          <Row
+            key={s._id}
+            title={deviceName(s)}
+            text={`${s.category}, ${methods[s.method].toLowerCase()}`}
+            note={[s.customer?.name, s.scheduledAt ? dateTime(s.scheduledAt) : 'Waktu bebas', s.address].filter(Boolean).join(', ')}
+          >
+            <button className="link" onClick={() => props.onService(s._id)}>
+              Lihat
+            </button>
+            <button className="btn" onClick={() => assign(s)}>
+              Tugaskan
+            </button>
+          </Row>
+        )}
+      </List>
+    </Panel>
+  );
+}
+
+function Payments(props) {
+  const [source, send] = useAdminList(props, '/admin/payments');
+  const orders = useLoad(props.apiCall, '/orders');
+  const returns = useLoad(props.apiCall, '/returns');
+  const orderOf = (id) => orders.data?.find((o) => o._id === String(id));
+  async function confirmTransfer(p) {
+    const sure = await ask({
+      title: `Konfirmasi ${money(p.amount)}`,
+      text: `Pastikan uangnya sudah masuk ke rekening toko${p.senderName ? ` dari ${p.senderName}` : ''}. Stok berkurang dan pesanan diproses.`,
+      confirm: 'Uang sudah masuk',
+    });
+    if (sure) send(`/admin/payments/${p._id}/confirm`, 'POST', {}, 'Pembayaran dikonfirmasi.');
+  }
+  async function refund(p, returned, name) {
+    const values = await ask({
+      title: returned ? `Kembalikan dana retur ${name}` : `Kembalikan dana ${money(p.amount)}`,
+      text: 'Transfer uangnya ke pembeli lebih dulu. Tombol ini hanya mencatat dan tidak dapat dibatalkan.',
+      fields: [reasonField('Alasan'), { name: 'restock', label: 'Barang kembali ke stok', type: 'checkbox', value: true }],
+      confirm: 'Catat pengembalian dana',
+      danger: true,
+    });
+    if (values && (await send(`/admin/payments/${p._id}/refund`, 'POST', { ...values, ...(returned ? { returnId: returned._id } : {}) }, 'Pengembalian dana dicatat.')))
+      returns.reload();
+  }
+  return (
+    <Panel title="Pembayaran" text="Cocokkan transfer dengan mutasi rekening sebelum mengonfirmasi.">
+      <List source={source} empty={{ title: 'Belum ada pembayaran', text: 'Pembayaran pesanan muncul di sini.' }}>
+        {(p) => {
+          const order = orderOf(p.orderId);
+          const approved = (returns.data || []).filter((r) => String(r.orderId) === String(p.orderId) && r.status === 'approved');
+          const itemName = (r) => order?.items.find((i) => String(i.productId) === String(r.productId))?.name || 'barang';
+          return (
+            <Row
+              key={p._id}
+              title={money(p.amount)}
+              text={`Pesanan ${shortId(p.orderId)}, ${date(p.createdAt)}${paymentMethods[p.method] ? `, ${paymentMethods[p.method].toLowerCase()}` : ''}`}
+              note={
+                p.refundedAmount
+                  ? `Dikembalikan ${money(p.refundedAmount)}`
+                  : p.status === 'pending' && p.transferReportedAt
+                    ? `Dilaporkan sudah transfer${p.senderName ? ` oleh ${p.senderName}` : ''}`
+                    : undefined
+              }
+            >
+              <Pill status={p.status}>{paymentLabels[p.status]}</Pill>
+              {order && (
+                <button className="link" onClick={() => props.onOrder(order)}>
+                  Lihat pesanan
+                </button>
+              )}
+              {p.status === 'pending' && p.method === 'bank_transfer' && (
+                <button className="btn" onClick={() => confirmTransfer(p)}>
+                  Konfirmasi
+                </button>
+              )}
+              {p.status === 'paid' &&
+                approved.map((r) => (
+                  <button className="btn" key={r._id} onClick={() => refund(p, r, itemName(r))}>
+                    Kembalikan dana retur
                   </button>
                 ))}
-              </div>
-              <div>
-                <b className="tiny-label">RINGKASAN SISTEM</b>
-                <div className="admin-health-row">
-                  <span className="online-dot" />
-                  <span>
-                    <b>Database MongoDB</b>
-                    <small>Terhubung dan menyimpan data</small>
-                  </span>
-                  <span className="health-ok">AKTIF</span>
-                </div>
-                <div className="admin-health-row">
-                  <span className="online-dot" />
-                  <span>
-                    <b>Sandbox pembayaran</b>
-                    <small>Uji transaksi · tanpa dana nyata</small>
-                  </span>
-                  <span className="health-ok">SIMULASI</span>
-                </div>
-                <div className="admin-health-row">
-                  <span className="online-dot" />
-                  <span>
-                    <b>Adapter logistik</b>
-                    <small>Opsi kurir & tracking mock</small>
-                  </span>
-                  <span className="health-ok">SIMULASI</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
-        {tab === 'roles' && <AdminApplications items={applications} onDecision={decision} />}
-        {tab === 'assignments' && (
-          <AdminServiceAssignments
-            requests={serviceRequests.filter((row) => row.status === 'requested')}
-            technicians={serviceTechnicians}
-            onAssign={assignService}
-          />
-        )}
-        {tab === 'categories' && <AdminServiceCategories apiCall={apiCall} notify={notify} />}
-        {tab === 'sellers' && <AdminSellerVerification apiCall={apiCall} notify={notify} />}
-        {tab === 'technicians' && <AdminTechnicianVerification apiCall={apiCall} notify={notify} />}
-        {tab === 'claims' && <AdminWarrantyClaims apiCall={apiCall} notify={notify} />}
-        {tab === 'payments' && (
-          <AdminPayments items={payments} apiCall={apiCall} notify={notify} onChanged={load} />
-        )}
-        {tab === 'disputes' && <AdminDisputes items={disputes} onResolve={resolve} />}
-        {tab === 'users' && (
-          <AdminUsers items={users} apiCall={apiCall} notify={notify} onChanged={load} />
-        )}
-        {tab === 'settings' && (
-          <AdminSettings value={settings} onChange={setSettings} onSubmit={save} />
-        )}
-        {tab === 'reports' && (
-          <section className="admin-table-panel">
-            <div className="admin-table-title">
-              <span className="tiny-label">RINGKASAN OPERASIONAL</span>
-              <h3>Laporan platform</h3>
-              <p>Nilai transaksi dan komisi merupakan catatan simulasi, bukan dana nyata.</p>
-            </div>
-            <div className="admin-kpi-grid">
-              <div className="admin-kpi"><span>KOMISI TERCATAT</span><b>{money(reports?.sandboxCommission)}</b><small>Ledger simulasi</small></div>
-              <div className="admin-kpi"><span>KLAIM TERBUKA</span><b>{reports?.openClaims ?? '—'}</b><small>Perlu ditinjau</small></div>
-              <div className="admin-kpi"><span>SENGKETA TERBUKA</span><b>{reports?.openDisputes ?? '—'}</b><small>Menunggu penanganan</small></div>
-              <div className="admin-kpi"><span>WA GAGAL</span><b>{reports?.failedWhatsApp ?? '—'}</b><small>Dapat dicoba ulang bila API aktif</small></div>
-            </div>
-            <div className="admin-overview-columns">
-              <div>
-                <b className="tiny-label">TIKET PER STATUS</b>
-                {(reports?.services || []).map((row) => <div className="business-member-row" key={row._id}><span>{statuses[row._id] || row._id}</span><b>{row.count}</b></div>)}
-              </div>
-              <div>
-                <b className="tiny-label">PESANAN PER STATUS</b>
-                {(reports?.orders || []).map((row) => <div className="business-member-row" key={row._id}><span>{statuses[row._id] || row._id}</span><b>{row.count}</b></div>)}
-              </div>
-            </div>
-            <div className="admin-table-title"><h3>Transaksi pembayaran</h3></div>
-            {(reports?.payments || []).map((row) => (
-              <div className="business-member-row" key={row._id}>
-                <span>{statuses[row._id] || row._id}</span>
-                <b>{row.count} · {money(row.amount)}</b>
-              </div>
-            ))}
-            <div className="admin-table-title"><h3>Performa teknisi</h3></div>
-            {(reports?.technicians || []).map((row) => (
-              <div className="admin-review-row" key={row.userId}>
-                <span className="review-avatar"><Wrench size={17} /></span>
-                <div><b>{row.name}</b><small>{row.delivered} tiket diserahkan dari {row.total} penugasan · {row.reviewCount} ulasan</small></div>
-                <strong>{row.averageRating ? `${Number(row.averageRating).toFixed(1)} ★` : 'Belum dinilai'}</strong>
-              </div>
-            ))}
-            {!reports?.technicians?.length && <p>Belum ada data penugasan teknisi.</p>}
-          </section>
-        )}
-        {tab === 'notifications' && (
-          <section className="admin-table-panel">
-            <div className="admin-table-title">
-              <span className="tiny-label">PEMANTAUAN PENGIRIMAN</span>
-              <h3>Riwayat notifikasi WhatsApp</h3>
-              <p>Pesan hanya dapat dikirim kepada penerima yang sudah menyetujui WhatsApp.</p>
-            </div>
-            {notificationLogs.map((item) => (
-              <div className="admin-review-row" key={item._id}>
-                <span className="review-avatar"><Bell size={17} /></span>
-                <div>
-                  <b>{item.recipientName} · {item.type}</b>
-                  <small>{item.text}</small>
-                  <small>{new Date(item.createdAt).toLocaleString('id-ID')} · percobaan {item.whatsappAttempts || 1}{item.whatsappErrorCode ? ` · kode ${item.whatsappErrorCode}` : ''}</small>
-                </div>
-                <span className={`status-pill status-${item.whatsappStatus}`}>{whatsappStatuses[item.whatsappStatus] || whatsappStatuses.pending}</span>
-                {item.whatsappStatus === 'failed' && <button className="button button-cream" onClick={() => retryWhatsApp(item._id)}>Kirim ulang</button>}
-              </div>
-            ))}
-            {!notificationLogs.length && <p>Belum ada riwayat notifikasi.</p>}
-          </section>
-        )}
-        {tab === 'audit' && <AdminAudit items={audit} />}
-      </div>
-    </div>
+              {p.status === 'paid' && !p.refundedAmount && !approved.length && (
+                <button className="link link-danger" onClick={() => refund(p)}>
+                  Kembalikan dana
+                </button>
+              )}
+            </Row>
+          );
+        }}
+      </List>
+    </Panel>
   );
 }
 
-export function AdminServiceAssignments({ requests, technicians, onAssign }) {
-  const [selection, setSelection] = useState({});
+function Payouts(props) {
+  const [source, send] = useAdminList(props, '/admin/payouts');
+  const users = useLoad(props.apiCall, '/admin/users');
+  async function decide(p, status) {
+    const values = await ask({
+      title: status === 'paid' ? `Sudah transfer ${money(p.amount)}?` : 'Tolak pencairan',
+      text: status === 'paid' ? `Tujuan: ${p.destination}` : 'Saldo kembali ke pemiliknya.',
+      fields: [{ name: 'note', label: status === 'paid' ? 'Nomor referensi transfer' : 'Alasan', minLength: 3, maxLength: 300, required: true }],
+      confirm: status === 'paid' ? 'Tandai sudah ditransfer' : 'Tolak pencairan',
+      danger: status === 'rejected',
+    });
+    if (values) send(`/admin/payouts/${p._id}`, 'PATCH', { ...values, status }, 'Pencairan diperbarui.');
+  }
   return (
-    <section className="admin-table-panel">
-      <div className="admin-table-title">
-        <span className="tiny-label">PENUGASAN TEKNISI</span>
-        <h3>Permintaan servis baru</h3>
-        <p>Pilih teknisi tersedia. Benturan jadwal dan kecocokan metode akan diperiksa server.</p>
-      </div>
-      {requests.map((row) => (
-        <div className="admin-review-row" key={row._id}>
-          <span className="review-avatar"><Wrench size={17} /></span>
-          <div>
-            <b>{row.device?.brand} {row.device?.model} · {row.category}</b>
-            <small>{methods[row.method]}{row.scheduledAt ? ` · ${new Date(row.scheduledAt).toLocaleString('id-ID')}` : ' · Waktu fleksibel'}{row.address ? ` · ${row.address}` : ''}</small>
-          </div>
-          <select
-            aria-label={`Teknisi untuk ${row.device?.brand || 'perangkat'} ${row.device?.model || ''}`}
-            value={selection[row._id] || ''}
-            onChange={(event) => setSelection((current) => ({ ...current, [row._id]: event.target.value }))}
+    <Panel title="Pencairan saldo" text="Transfer dari rekening toko, lalu catat di sini.">
+      <List source={source} empty={{ title: 'Belum ada permintaan', text: 'Permintaan pencairan penjual muncul di sini.' }}>
+        {(p) => (
+          <Row
+            key={p._id}
+            title={money(p.amount)}
+            text={[users.data?.find((u) => u._id === String(p.userId))?.name, date(p.createdAt)].filter(Boolean).join(', ')}
+            note={[p.destination, p.note].filter(Boolean).join('. ')}
           >
-            <option value="">Pilih teknisi</option>
-            {technicians
-              .filter((technician) => technician.methods?.includes(row.method))
-              .map((technician) => (
-                <option value={technician.userId} key={technician._id}>
-                  {technician.user?.name || 'Teknisi'} · ★ {technician.rating || '—'}
-                </option>
-              ))}
-          </select>
-          <button
-            className="button button-dark"
-            disabled={!selection[row._id]}
-            onClick={() => onAssign(row._id, selection[row._id])}
-          >
-            Tugaskan
-          </button>
-        </div>
-      ))}
-      {!requests.length && <p>Belum ada permintaan yang menunggu penugasan admin.</p>}
-    </section>
+            <Pill status={p.status}>{{ requested: 'Menunggu transfer', paid: 'Sudah ditransfer' }[p.status]}</Pill>
+            {p.status === 'requested' && (
+              <>
+                <button className="btn" onClick={() => decide(p, 'paid')}>
+                  Sudah ditransfer
+                </button>
+                <button className="link link-danger" onClick={() => decide(p, 'rejected')}>
+                  Tolak
+                </button>
+              </>
+            )}
+          </Row>
+        )}
+      </List>
+    </Panel>
   );
 }
 
-export function AdminSellerVerification({ apiCall, notify }) {
-  const [rows, setRows] = useState([]),
-    [error, setError] = useState('');
-  const load = useCallback(
-    () =>
-      apiCall('/admin/sellers')
-        .then(setRows)
-        .catch((e) => setError(e.message)),
-    [apiCall]
+function Applications(props) {
+  const [source, send] = useAdminList(props, '/role-applications');
+  const users = useLoad(props.apiCall, '/admin/users');
+  return (
+    <Panel title="Pengajuan peran" text="Setelah disetujui, teknisi dan penjual masih perlu diverifikasi di bagian Orang.">
+      <List source={source} empty={{ title: 'Belum ada pengajuan', text: 'Pengajuan teknisi, penjual, dan bisnis muncul di sini.' }}>
+        {(a) => (
+          <Row key={a._id} title={`${users.data?.find((u) => u._id === String(a.userId))?.name || 'Pengguna'} sebagai ${roles[a.role].toLowerCase()}`} text={a.details} note={date(a.createdAt)}>
+            {a.status === 'pending' ? (
+              <>
+                <button className="btn" onClick={() => send(`/role-applications/${a._id}`, 'PATCH', { decision: 'approve' }, 'Pengajuan disetujui.')}>
+                  Setujui
+                </button>
+                <button
+                  className="link link-danger"
+                  onClick={async () =>
+                    (await ask({ title: 'Tolak pengajuan ini?', confirm: 'Tolak pengajuan', danger: true })) &&
+                    send(`/role-applications/${a._id}`, 'PATCH', { decision: 'reject' }, 'Pengajuan ditolak.')
+                  }
+                >
+                  Tolak
+                </button>
+              </>
+            ) : (
+              <Pill status={a.status} />
+            )}
+          </Row>
+        )}
+      </List>
+    </Panel>
   );
-  useEffect(() => {
-    load();
-  }, [load]);
-  async function review(profile, verified) {
-    const note = prompt(verified ? 'Catatan verifikasi (opsional)' : 'Alasan penolakan/pencabutan');
-    if (!verified && !note?.trim()) return notify('Alasan diperlukan.');
-    try {
-      await apiCall(`/admin/sellers/${profile._id}`, { method: 'PATCH', body: { verified, note } });
-      notify(verified ? 'Toko diverifikasi.' : 'Verifikasi toko dicabut.');
-      await load();
-    } catch (e) {
-      notify(e.message);
-    }
+}
+
+function Claims(props) {
+  const [source, send] = useAdminList(props, '/admin/warranty-claims');
+  async function decide(claim, decision, title) {
+    const values = await ask({ title, fields: [reasonField('Catatan untuk pelanggan')], confirm: title, danger: decision === 'rejected' });
+    if (values) send(`/warranty-claims/${claim._id}`, 'PATCH', { ...values, decision }, 'Klaim diperbarui.');
   }
   return (
-    <div className="admin-table-panel">
-      <div className="admin-table-title">
-        <span className="tiny-label">MODERASI TOKO</span>
-        <h3>Verifikasi seller</h3>
-        <p>Toko belum terverifikasi tidak dapat menerbitkan produk.</p>
-      </div>
-      {error && <p className="form-error">{error}</p>}
-      {rows.map((p) => (
-        <div className="admin-review-row" key={p._id}>
-          <span className="review-avatar">
-            <Store size={18} />
-          </span>
-          <div>
-            <b>{p.storeName}</b>
-            <small>
-              {p.user?.name} · {displayEmail(p.user?.email)}
-            </small>
-            {p.reviewNote && <p>{p.reviewNote}</p>}
-          </div>
-          <span className={`status-pill status-${p.verified ? 'approved' : 'pending'}`}>
-            {p.verified ? 'Terverifikasi' : 'Menunggu'}
-          </span>
-          {!p.verified && (
-            <button className="approve-button" onClick={() => review(p, true)}>
-              <Check size={14} /> Verifikasi
-            </button>
-          )}
-          {p.verified && (
-            <button className="reject-button" onClick={() => review(p, false)}>
-              Cabut akses
-            </button>
-          )}
-        </div>
-      ))}
-      {!error && !rows.length && (
-        <Empty
-          icon={Store}
-          title="Belum ada toko"
-          text="Profil seller muncul setelah pengajuan peran disetujui."
-        />
-      )}
-    </div>
+    <Panel title="Klaim garansi">
+      <List source={source} empty={{ title: 'Belum ada klaim', text: 'Klaim pelanggan muncul di sini.' }}>
+        {(c) => (
+          <Row key={c._id} title={c.description} text={date(c.createdAt)} note={c.decisionReason}>
+            <Pill status={c.status}>{c.status === 'approved' ? 'Disetujui' : undefined}</Pill>
+            {c.requestId && (
+              <button className="link" onClick={() => props.onService(c.requestId)}>
+                Lihat tiket
+              </button>
+            )}
+            {['open', 'investigating'].includes(c.status) && (
+              <>
+                {c.status === 'open' && (
+                  <button className="link" onClick={() => decide(c, 'investigating', 'Tinjau klaim')}>
+                    Tinjau
+                  </button>
+                )}
+                <button className="btn" onClick={() => decide(c, 'approved', 'Setujui klaim')}>
+                  Setujui
+                </button>
+                <button className="link link-danger" onClick={() => decide(c, 'rejected', 'Tolak klaim')}>
+                  Tolak
+                </button>
+              </>
+            )}
+          </Row>
+        )}
+      </List>
+    </Panel>
   );
 }
 
-export function AdminTechnicianVerification({ apiCall, notify }) {
-  const [rows, setRows] = useState([]),
-    [error, setError] = useState('');
-  const load = useCallback(
-    () =>
-      apiCall('/admin/technicians')
-        .then(setRows)
-        .catch((e) => setError(e.message)),
-    [apiCall]
-  );
-  useEffect(() => {
-    load();
-  }, [load]);
-  async function review(profile, verified) {
-    const note = prompt(verified ? 'Catatan verifikasi' : 'Alasan pencabutan verifikasi');
-    if (!verified && (!note?.trim() || note.trim().length < 5))
-      return notify('Alasan minimal 5 karakter.');
-    try {
-      await apiCall(`/admin/technicians/${profile._id}`, {
-        method: 'PATCH',
-        body: { verified, note: note || undefined },
-      });
-      notify(verified ? 'Teknisi diverifikasi.' : 'Verifikasi teknisi dicabut.');
-      await load();
-    } catch (e) {
-      notify(e.message);
-    }
+function Disputes(props) {
+  const [source, send] = useAdminList(props, '/admin/disputes');
+  async function handle(d) {
+    const values = await ask({
+      title: 'Tangani sengketa',
+      fields: [
+        { name: 'status', label: 'Status', value: 'investigating', options: { investigating: 'Sedang ditinjau', resolved: 'Selesai', rejected: 'Ditolak' } },
+        { name: 'resolution', label: 'Catatan penanganan', type: 'textarea', maxLength: 1000, required: true },
+      ],
+    });
+    if (values) send(`/admin/disputes/${d._id}`, 'PATCH', values, 'Sengketa diperbarui.');
   }
   return (
-    <div className="admin-table-panel">
-      <div className="admin-table-title">
-        <span className="tiny-label">MODERASI TEKNISI</span>
-        <h3>Verifikasi teknisi</h3>
-        <p>Teknisi yang belum diverifikasi tidak menerima pekerjaan baru.</p>
-      </div>
-      {error && <p className="form-error">{error}</p>}
-      {rows.map((p) => (
-        <div className="admin-review-row" key={p._id}>
-          <span className="review-avatar">
-            <Wrench size={18} />
-          </span>
-          <div>
-            <b>{p.user?.name || 'Akun teknisi'}</b>
-            <small>
-              {displayEmail(p.user?.email)} · {p.skills?.join(', ') || 'Keahlian belum diatur'}
-            </small>
-            {p.reviewNote && <p>{p.reviewNote}</p>}
-          </div>
-          <span className={`status-pill status-${p.verified ? 'approved' : 'pending'}`}>
-            {p.verified ? 'Terverifikasi' : 'Menunggu'}
-          </span>
-          {!p.verified && (
-            <button className="approve-button" onClick={() => review(p, true)}>
-              <Check size={14} /> Verifikasi
-            </button>
-          )}
-          {p.verified && (
-            <button className="reject-button" onClick={() => review(p, false)}>
-              Cabut akses
-            </button>
-          )}
-        </div>
-      ))}
-      {!error && !rows.length && (
-        <Empty
-          icon={Wrench}
-          title="Belum ada teknisi"
-          text="Profil teknisi muncul setelah pengajuan peran disetujui."
-        />
-      )}
-    </div>
-  );
-}
-
-export function AdminWarrantyClaims({ apiCall, notify }) {
-  const [rows, setRows] = useState([]),
-    [error, setError] = useState('');
-  const load = useCallback(
-    () =>
-      apiCall('/admin/warranty-claims')
-        .then(setRows)
-        .catch((e) => setError(e.message)),
-    [apiCall]
-  );
-  useEffect(() => {
-    load();
-  }, [load]);
-  async function review(claim, decision) {
-    const reason = prompt('Alasan atau catatan penanganan (minimal 5 karakter)');
-    if (!reason?.trim()) return;
-    try {
-      await apiCall(`/warranty-claims/${claim._id}`, {
-        method: 'PATCH',
-        body: { decision, reason },
-      });
-      notify('Klaim diperbarui dan pelanggan diberi notifikasi.');
-      await load();
-    } catch (e) {
-      notify(e.message);
-    }
-  }
-  return (
-    <div className="admin-table-panel">
-      <div className="admin-table-title">
-        <span className="tiny-label">DUKUNGAN PASCA SERVIS</span>
-        <h3>Klaim garansi</h3>
-        <p>Setiap keputusan menyimpan peninjau, waktu, dan alasan.</p>
-      </div>
-      {error && <p className="form-error">{error}</p>}
-      {rows.map((c) => (
-        <div className="admin-review-row" key={c._id}>
-          <span className="review-avatar">
-            <ShieldCheck size={18} />
-          </span>
-          <div>
-            <b>Klaim #{String(c._id).slice(-7)}</b>
-            <small>{c.description}</small>
-            {c.decisionReason && <p>{c.decisionReason}</p>}
-          </div>
-          <span className={`status-pill status-${c.status}`}>{c.status}</span>
-          {['open', 'investigating'].includes(c.status) && (
-            <>
-              <button className="approve-button" onClick={() => review(c, 'investigating')}>
-                Tinjau
+    <Panel title="Sengketa" text="Tiket servis berlanjut lagi setelah sengketa ditutup.">
+      <List source={source} empty={{ title: 'Tidak ada sengketa', text: 'Laporan masalah dari pelanggan muncul di sini.' }}>
+        {(d) => (
+          <Row key={d._id} title={d.description || 'Tanpa keterangan'} text={date(d.createdAt)} note={d.resolution}>
+            <Pill status={d.status} />
+            {d.contextType === 'service' && (
+              <button className="link" onClick={() => props.onService(d.contextId)}>
+                Lihat tiket
               </button>
-              <button className="approve-button" onClick={() => review(c, 'approved')}>
-                Setujui
+            )}
+            {['open', 'investigating'].includes(d.status) && (
+              <button className="btn" onClick={() => handle(d)}>
+                Tangani
               </button>
-              <button className="reject-button" onClick={() => review(c, 'rejected')}>
-                Tolak
-              </button>
-            </>
-          )}
-        </div>
-      ))}
-      {!error && !rows.length && (
-        <Empty icon={ShieldCheck} title="Belum ada klaim" text="Klaim baru akan muncul di sini." />
-      )}
-    </div>
+            )}
+          </Row>
+        )}
+      </List>
+    </Panel>
   );
 }
 
-export function AdminApplications({ items, onDecision }) {
-  const pending = items.filter((x) => x.status === 'pending');
-  return (
-    <div className="admin-table-panel">
-      <div className="admin-table-title">
-        <span className="tiny-label">AKSES MARKETPLACE</span>
-        <h3>Persetujuan peran</h3>
-        <p>Peran aktif hanya diberikan setelah admin memeriksa pengajuan.</p>
-      </div>
-      {pending.map((a) => (
-        <div className="admin-review-row" key={a._id}>
-          <span className="review-avatar">
-            <UserRound size={19} />
-          </span>
-          <div>
-            <b>{roles[a.role] || a.role}</b>
-            <small>
-              Pengguna {String(a.userId).slice(-8)} <i>·</i>{' '}
-              {new Date(a.createdAt).toLocaleDateString('id-ID')}
-            </small>
-            {a.details && <p>{a.details}</p>}
-          </div>
-          <button className="approve-button" onClick={() => onDecision(a._id, 'approve')}>
-            <Check size={14} /> Setujui
-          </button>
-          <button className="reject-button" onClick={() => onDecision(a._id, 'reject')}>
-            Tolak
-          </button>
-        </div>
-      ))}
-      {!pending.length && (
-        <Empty
-          icon={BadgeCheck}
-          title="Semua pengajuan sudah ditinjau"
-          text={
-            items.length
-              ? `Riwayat berisi ${items.length} pengajuan.`
-              : 'Pengajuan peran seller & teknisi baru akan muncul di sini.'
-          }
-        />
-      )}
-    </div>
-  );
-}
-
-export function AdminDisputes({ items, onResolve }) {
-  return (
-    <div className="admin-table-panel">
-      <div className="admin-table-title">
-        <span className="tiny-label">PENANGANAN SENGKETA</span>
-        <h3>Kasus yang perlu perhatian</h3>
-        <p>Tindakan penyelesaian membuat catatan permanen pada audit log.</p>
-      </div>
-      {items.map((d) => (
-        <div className="dispute-row" key={d._id}>
-          <span className="dispute-icon">
-            <CircleHelp size={18} />
-          </span>
-          <span>
-            <b>
-              {d.contextType} · #{String(d.contextId).slice(-6)}
-            </b>
-            <small>
-              {d.description || 'Tidak ada catatan tambahan'} · Dibuka{' '}
-              {new Date(d.createdAt).toLocaleDateString('id-ID')}
-            </small>
-          </span>
-          <span className={`status-pill status-${d.status}`}>{d.status}</span>
-          <select value={d.status} onChange={(e) => onResolve(d._id, e.target.value)}>
-            <option value="open">Terbuka</option>
-            <option value="investigating">Ditinjau</option>
-            <option value="resolved">Selesai</option>
-            <option value="rejected">Ditolak</option>
-          </select>
-        </div>
-      ))}
-      {!items.length && (
-        <Empty
-          icon={ShieldCheck}
-          title="Belum ada sengketa terbuka"
-          text="Setiap eskalasi yang membutuhkan admin akan dicatat di sini."
-        />
-      )}
-    </div>
-  );
-}
-
-export function AdminServiceCategories({ apiCall, notify }) {
-  const empty = {
-    name: '',
-    deviceType: 'Phone',
-    minPrice: 0,
-    maxPrice: 0,
-    description: '',
-    warrantyMinimumDays: 30,
-    active: true,
-  };
-  const [rows, setRows] = useState([]),
-    [draft, setDraft] = useState(empty),
-    [error, setError] = useState('');
-  const load = useCallback(
-    () =>
-      apiCall('/admin/service-categories')
-        .then(setRows)
-        .catch((e) => setError(e.message)),
-    [apiCall]
-  );
-  useEffect(() => {
-    load();
-  }, [load]);
-  async function create(e) {
+// Formulir pengaturan: hanya mengirim kolom yang ada di formulir ini.
+function SettingsForm({ apiCall, notify, refresh, title, text, fields, extra, prepare = (body) => body }) {
+  const source = useLoad(apiCall, '/admin/overview');
+  const [edits, setEdits] = useState({});
+  const [busy, setBusy] = useState(false);
+  if (!source.data) return source.error ? <p className="error">{source.error}</p> : <Loading />;
+  const settings = source.data.settings;
+  async function save(e) {
     e.preventDefault();
-    try {
-      await apiCall('/admin/service-categories', {
-        method: 'POST',
-        body: {
-          ...draft,
-          minPrice: Number(draft.minPrice),
-          maxPrice: Number(draft.maxPrice),
-          warrantyMinimumDays: Number(draft.warrantyMinimumDays),
-        },
-      });
-      setDraft(empty);
-      notify('Kategori servis ditambahkan.');
-      await load();
-    } catch (e) {
-      setError(e.message);
-    }
-  }
-  async function save(id, value) {
-    try {
-      await apiCall(`/admin/service-categories/${id}`, {
-        method: 'PATCH',
-        body: {
-          ...value,
-          minPrice: Number(value.minPrice),
-          maxPrice: Number(value.maxPrice),
-          warrantyMinimumDays: Number(value.warrantyMinimumDays),
-        },
-      });
-      notify('Kategori dan kisaran harga diperbarui.');
-      await load();
-    } catch (e) {
-      setError(e.message);
-    }
+    setBusy(true);
+    const body = Object.fromEntries(
+      fields.filter((f) => f.name in edits).map((f) => [f.name, f.write ? f.write(edits[f.name], settings) : f.type === 'number' ? Number(edits[f.name]) : edits[f.name]])
+    );
+    if (edits.logo) body.logo = edits.logo;
+    await attempt(
+      notify,
+      async () => {
+        await apiCall('/admin/settings', { method: 'PATCH', body: prepare(body, settings) });
+        await Promise.all([source.reload(), refresh()]);
+        setEdits({});
+      },
+      'Perubahan disimpan.'
+    );
+    setBusy(false);
   }
   return (
-    <div className="admin-table-panel">
-      <div className="admin-table-title">
-        <span className="tiny-label">REFERENSI SERVIS</span>
-        <h3>Kategori & kisaran harga</h3>
-        <p>
-          Kisaran ini membantu pelanggan membuat keputusan awal; teknisi tetap mengirim penawaran
-          final.
-        </p>
-      </div>
-      {error && <p className="form-error">{error}</p>}
-      <form className="admin-category-form" onSubmit={create}>
-        <b>Tambah kategori</b>
-        <div className="form-row">
-          <label>
-            Nama kategori
-            <input
-              required
-              minLength={2}
-              maxLength={80}
-              value={draft.name}
-              onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-            />
-          </label>
-          <label>
-            Perangkat
-            <select
-              value={draft.deviceType}
-              onChange={(e) => setDraft({ ...draft, deviceType: e.target.value })}
-            >
-              <option>Phone</option>
-              <option>Laptop</option>
-              <option>Semua</option>
-            </select>
-          </label>
-        </div>
-        <div className="form-row">
-          <label>
-            Harga minimum (Rp)
-            <input
-              type="number"
-              min="0"
-              max="1000000000"
-              required
-              value={draft.minPrice}
-              onChange={(e) => setDraft({ ...draft, minPrice: e.target.value })}
-            />
-          </label>
-          <label>
-            Harga maksimum (Rp)
-            <input
-              type="number"
-              min="0"
-              max="1000000000"
-              required
-              value={draft.maxPrice}
-              onChange={(e) => setDraft({ ...draft, maxPrice: e.target.value })}
-            />
-          </label>
-        </div>
-        <label>
-          Garansi minimum (hari)
-          <input
-            type="number"
-            min="0"
-            max="3650"
-            required
-            value={draft.warrantyMinimumDays}
-            onChange={(e) => setDraft({ ...draft, warrantyMinimumDays: e.target.value })}
-          />
-        </label>
-        <label>
-          Deskripsi
-          <textarea
-            required
-            minLength={5}
-            maxLength={400}
-            value={draft.description}
-            onChange={(e) => setDraft({ ...draft, description: e.target.value })}
-          />
-        </label>
-        <button className="button button-dark">
-          Tambah kategori <Plus size={14} />
+    <Panel title={title} text={text}>
+      <form className="stack settings" onSubmit={save}>
+        {extra?.(edits, setEdits)}
+        {fields.map(({ name, read, write: _write, ...field }) => (
+          <Field key={name} {...field} value={edits[name] ?? (read ? read(settings) : settings[name])} onChange={(v) => setEdits({ ...edits, [name]: v })} />
+        ))}
+        <button className="btn btn-primary" disabled={busy || !Object.keys(edits).length}>
+          {busy ? 'Menyimpan…' : 'Simpan perubahan'}
         </button>
       </form>
-      {rows.map((category) => (
-        <CategoryEditor
-          key={category._id}
-          category={category}
-          onSave={(value) => save(category._id, value)}
-        />
-      ))}
-      {!rows.length && (
-        <Empty
-          icon={Wrench}
-          title="Belum ada kategori servis"
-          text="Tambahkan kategori dan kisaran harga referensi."
-        />
-      )}
-    </div>
+    </Panel>
   );
 }
 
-export function AdminPayments({ items, apiCall, notify, onChanged }) {
-  async function refund(payment) {
-    const reason = prompt('Alasan refund simulasi (minimal 5 karakter)');
-    if (!reason?.trim() || reason.trim().length < 5)
-      return notify('Alasan refund minimal 5 karakter.');
-    try {
-      await apiCall(`/admin/payments/${payment._id}/refund`, { method: 'POST', body: { reason } });
-      notify('Refund simulasi dicatat; ledger pesanan dibatalkan.');
-      await onChanged();
-    } catch (e) {
-      notify(e.message);
-    }
+function StoreProfile(props) {
+  const max = { maxLength: 200 };
+  return (
+    <SettingsForm
+      {...props}
+      title="Profil toko"
+      text="Tampil di halaman depan, kontak, dan petunjuk pembayaran. Halaman promosi MejaServis berganti menjadi halaman toko setelah nama diisi."
+      fields={[
+        { name: 'storeName', label: 'Nama toko', ...max },
+        { name: 'contactPhone', label: 'Nomor WhatsApp toko', type: 'tel', ...max },
+        { name: 'contactEmail', label: 'Email toko', type: 'email', ...max },
+        { name: 'contactAddress', label: 'Alamat', ...max },
+        { name: 'openHours', label: 'Jam buka', placeholder: 'Senin sampai Sabtu, 09.00 sampai 18.00', ...max },
+        { name: 'bankName', label: 'Bank penerima pembayaran', ...max },
+        { name: 'bankAccountNumber', label: 'Nomor rekening', inputMode: 'numeric', ...max },
+        { name: 'bankAccountHolder', label: 'Nama pemilik rekening', ...max },
+      ]}
+      extra={(edits, setEdits) => (
+        <div className="field">
+          <label htmlFor="logo-toko">Logo</label>
+          {edits.logo ? <img className="logo-preview" src={edits.logo} alt="Pratinjau logo" /> : <BrandLockup />}
+          <input
+            id="logo-toko"
+            type="file"
+            accept="image/jpeg,image/png,image/webp"
+            onChange={(e) => {
+              const file = e.target.files[0];
+              if (file) attempt(props.notify, async () => { const logo = await compressPhoto(file); setEdits((old) => ({ ...old, logo })); });
+            }}
+          />
+        </div>
+      )}
+    />
+  );
+}
+
+function Policies(props) {
+  const warranty = (key, label) => ({
+    name: `warranty_${key}`,
+    label,
+    type: 'number',
+    min: 0,
+    max: 3650,
+    read: (s) => s.warrantyDefaults?.[key] ?? 30,
+  });
+  const rupiah = { type: 'number', min: 0, max: 1000000000 };
+  const text = { type: 'textarea', maxLength: 800 };
+  return (
+    <SettingsForm
+      {...props}
+      prepare={({ warranty_phone: phone, warranty_laptop: laptop, ...body }, { warrantyDefaults }) =>
+        phone == null && laptop == null
+          ? body
+          : { ...body, warrantyDefaults: { ...warrantyDefaults, ...(phone == null ? {} : { phone }), ...(laptop == null ? {} : { laptop }) } }
+      }
+      title="Kebijakan"
+      text="Teks kebijakan tampil di halaman Ketentuan layanan."
+      fields={[
+        { name: 'commissionRate', label: 'Komisi toko dari penjual (%)', type: 'number', min: 0, max: 50, step: 0.1, read: (s) => Math.round((s.commissionRate ?? 0.1) * 1000) / 10, write: (v) => Number(v) / 100 },
+        { name: 'diagnosisFee', label: 'Biaya diagnosis (Rp)', ...rupiah },
+        { name: 'visitFee', label: 'Biaya kunjungan (Rp)', ...rupiah },
+        warranty('phone', 'Garansi HP (hari)'),
+        warranty('laptop', 'Garansi laptop (hari)'),
+        { name: 'returnWindowDays', label: 'Batas pengajuan retur (hari)', type: 'number', min: 1, max: 60 },
+        { name: 'cancellationPolicy', label: 'Pembatalan', ...text },
+        { name: 'returnPolicy', label: 'Retur', ...text },
+        { name: 'refundPolicy', label: 'Pengembalian dana', ...text },
+      ]}
+    />
+  );
+}
+
+function Categories(props) {
+  const [source, send] = useAdminList(props, '/admin/service-categories');
+  async function edit(c) {
+    const rupiah = { type: 'number', min: 0, max: 1000000000, required: true };
+    const values = await ask({
+      title: c ? `Ubah ${c.name}` : 'Tambah jenis servis',
+      fields: [
+        { name: 'name', label: 'Nama', value: c?.name, minLength: 2, maxLength: 80, required: true },
+        { name: 'deviceType', label: 'Perangkat', value: c?.deviceType || 'Phone', options: { Phone: 'HP', Laptop: 'Laptop', Semua: 'HP dan laptop' } },
+        { name: 'minPrice', label: 'Biaya terendah (Rp)', value: c?.minPrice, ...rupiah },
+        { name: 'maxPrice', label: 'Biaya tertinggi (Rp)', value: c?.maxPrice, ...rupiah },
+        { name: 'warrantyMinimumDays', label: 'Garansi minimal (hari)', type: 'number', min: 0, max: 3650, value: c?.warrantyMinimumDays ?? 30, required: true },
+        { name: 'description', label: 'Penjelasan singkat', value: c?.description, minLength: 5, maxLength: 400, required: true },
+        { name: 'active', label: 'Tampilkan ke pelanggan', type: 'checkbox', value: c?.active ?? true },
+      ],
+    });
+    if (!values) return;
+    const body = { ...values, minPrice: Number(values.minPrice), maxPrice: Number(values.maxPrice), warrantyMinimumDays: Number(values.warrantyMinimumDays) };
+    send(`/admin/service-categories${c ? `/${c._id}` : ''}`, c ? 'PATCH' : 'POST', body, 'Jenis servis disimpan.');
   }
   return (
-    <div className="admin-table-panel">
-      <div className="admin-table-title">
-        <span className="tiny-label">PEMBAYARAN SANDBOX</span>
-        <h3>Riwayat transaksi</h3>
-        <p>Refund bersifat simulasi, diaudit, dan tidak memindahkan dana nyata.</p>
-      </div>
-      {items.map((p) => (
-        <div className="admin-review-row" key={p._id}>
-          <span className="review-avatar">
-            <CreditCard size={18} />
-          </span>
-          <div>
-            <b>
-              {money(p.amount)} · {p.method || 'sandbox'}
-            </b>
-            <small>
-              Pesanan #{String(p.orderId).slice(-7)} ·{' '}
-              {new Date(p.createdAt).toLocaleString('id-ID')}
-            </small>
-            {p.refundReason && <p>Alasan refund: {p.refundReason}</p>}
-          </div>
-          <span
-            className={`status-pill status-${p.status === 'paid' ? 'approved' : p.status === 'refunded' ? 'rejected' : 'pending'}`}
+    <Panel title="Jenis servis dan harga" action="Tambah jenis servis" onAction={() => edit()}>
+      <List source={source} empty={{ title: 'Belum ada jenis servis', text: 'Pelanggan perlu jenis servis untuk membuat permintaan.' }}>
+        {(c) => (
+          <Row
+            key={c._id}
+            title={c.name}
+            text={`${money(c.minPrice)} sampai ${money(c.maxPrice)}`}
+            note={`${deviceTypes[c.deviceType] || 'HP dan laptop'}, garansi minimal ${c.warrantyMinimumDays} hari`}
           >
-            {p.status === 'paid' ? 'Terbayar' : p.status === 'refunded' ? 'Direfund' : 'Menunggu'}
-          </span>
-          {p.status === 'paid' && (
-            <button className="reject-button" onClick={() => refund(p)}>
-              Refund simulasi
+            {!c.active && <Pill status="inactive">Disembunyikan</Pill>}
+            <button className="link" onClick={() => edit(c)}>
+              Ubah
             </button>
-          )}
-        </div>
-      ))}
-      {!items.length && (
-        <Empty
-          icon={CreditCard}
-          title="Belum ada transaksi"
-          text="Pembayaran sandbox yang masuk akan dicatat di sini."
-        />
-      )}
-    </div>
+          </Row>
+        )}
+      </List>
+    </Panel>
   );
 }
 
-export function AdminUsers({ items, apiCall, notify, onChanged }) {
-  async function setStatus(user) {
-    const status = user.status === 'suspended' ? 'active' : 'suspended';
-    const reason = prompt(
-      status === 'suspended' ? 'Alasan menonaktifkan akun' : 'Catatan pengaktifan kembali'
-    );
-    if (!reason?.trim() || reason.trim().length < 5) return notify('Alasan minimal 5 karakter.');
-    try {
-      await apiCall(`/admin/users/${user._id}/status`, {
-        method: 'PATCH',
-        body: { status, reason },
-      });
-      notify(
-        status === 'active'
-          ? 'Akun diaktifkan kembali.'
-          : 'Akun dinonaktifkan dan semua sesinya dicabut.'
-      );
-      await onChanged();
-    } catch (e) {
-      notify(e.message);
-    }
+function Verification({ title, text, path, nameOf, detailOf, empty, ...props }) {
+  const [source, send] = useAdminList(props, path);
+  async function review(p, verified) {
+    const values = await ask({
+      title: `${verified ? 'Verifikasi' : 'Cabut verifikasi'} ${nameOf(p)}`,
+      fields: [{ name: 'note', label: verified ? 'Catatan (boleh dikosongkan)' : 'Alasan', minLength: 5, maxLength: 500, required: !verified }],
+      confirm: verified ? 'Verifikasi' : 'Cabut verifikasi',
+      danger: !verified,
+    });
+    if (values)
+      send(`${path}/${p._id}`, 'PATCH', { verified, ...(values.note ? { note: values.note } : {}) }, verified ? 'Verifikasi diberikan.' : 'Verifikasi dicabut.');
   }
   return (
-    <div className="admin-table-panel">
-      <div className="admin-table-title">
-        <span className="tiny-label">AKUN PLATFORM</span>
-        <h3>Pengguna terdaftar</h3>
-        <p>Penonaktifan memutus sesi aktif dan dicatat di audit.</p>
-      </div>
-      {items.map((u) => (
-        <div className="user-admin-row" key={u._id}>
-          <span className="review-avatar">{u.name?.slice(0, 1)}</span>
-          <span>
-            <b>{u.name}</b>
-            <small>
-              {displayEmail(u.email)} <i>·</i> Bergabung{' '}
-              {new Date(u.createdAt).toLocaleDateString('id-ID')}
-            </small>
-          </span>
-          <div className="user-role-chips">
-            {u.roles?.map((r) => (
-              <span key={r}>{roles[r] || r}</span>
-            ))}
+    <Panel title={title} text={text}>
+      <List source={source} empty={{ title: empty, text: 'Muncul setelah pengajuan peran disetujui.' }}>
+        {(p) => (
+          <Row key={p._id} title={nameOf(p)} text={detailOf(p)} note={p.reviewNote}>
+            <Pill status={p.verified ? 'approved' : 'pending'}>{p.verified ? 'Terverifikasi' : 'Menunggu'}</Pill>
+            <button className={p.verified ? 'link link-danger' : 'btn'} onClick={() => review(p, !p.verified)}>
+              {p.verified ? 'Cabut' : 'Verifikasi'}
+            </button>
+          </Row>
+        )}
+      </List>
+    </Panel>
+  );
+}
+function Technicians(props) {
+  return (
+    <Verification
+      {...props}
+      title="Teknisi"
+      text="Hanya teknisi terverifikasi yang menerima tugas."
+      path="/admin/technicians"
+      empty="Belum ada teknisi"
+      nameOf={(p) => p.user?.name || 'Teknisi'}
+      detailOf={(p) => `${p.skills?.join(', ') || 'Keahlian belum diisi'}${p.available ? '' : ', sedang tidak menerima tugas'}`}
+    />
+  );
+}
+function Sellers(props) {
+  return (
+    <Verification
+      {...props}
+      title="Penjual"
+      text="Hanya penjual terverifikasi yang dapat menerbitkan produk."
+      path="/admin/sellers"
+      empty="Belum ada penjual"
+      nameOf={(p) => p.storeName}
+      detailOf={(p) => [p.user?.name, displayEmail(p.user?.email)].filter(Boolean).join(', ')}
+    />
+  );
+}
+
+function Users(props) {
+  const [source, send] = useAdminList(props, '/admin/users');
+  async function setStatus(u) {
+    const status = u.status === 'suspended' ? 'active' : 'suspended';
+    const values = await ask({
+      title: status === 'active' ? `Aktifkan ${u.name}` : `Nonaktifkan ${u.name}`,
+      text: status === 'active' ? undefined : 'Pengguna langsung keluar dari semua perangkat dan tidak dapat masuk.',
+      fields: [reasonField('Alasan')],
+      confirm: status === 'active' ? 'Aktifkan akun' : 'Nonaktifkan akun',
+      danger: status === 'suspended',
+    });
+    if (values) send(`/admin/users/${u._id}/status`, 'PATCH', { ...values, status }, status === 'active' ? 'Akun diaktifkan.' : 'Akun dinonaktifkan.');
+  }
+  return (
+    <Panel title="Pengguna">
+      <List source={source} empty={{ title: 'Belum ada pengguna', text: 'Akun terdaftar muncul di sini.' }}>
+        {(u) => (
+          <Row key={u._id} title={u.name} text={displayEmail(u.email)} note={`${u.roles.map((r) => roles[r]).join(', ')}. Bergabung ${date(u.createdAt)}`}>
+            <Pill status={u.status === 'suspended' ? 'suspended' : 'active'}>{u.status === 'suspended' ? 'Dinonaktifkan' : 'Aktif'}</Pill>
+            <button className={u.status === 'suspended' ? 'link' : 'link link-danger'} onClick={() => setStatus(u)}>
+              {u.status === 'suspended' ? 'Aktifkan' : 'Nonaktifkan'}
+            </button>
+          </Row>
+        )}
+      </List>
+    </Panel>
+  );
+}
+
+function Reports({ apiCall, demo }) {
+  const overview = useLoad(apiCall, '/admin/overview');
+  const { data: r, error } = useLoad(apiCall, '/admin/reports');
+  const o = overview.data;
+  if (error) return <p className="error">{error}</p>;
+  if (!r) return <Loading />;
+  const counts = (title, rows, label) => (
+    <Panel title={title}>
+      <dl className="sums">
+        {rows.map((row) => (
+          <div key={row._id}>
+            <dt>{label(row._id)}</dt>
+            <dd>{row.amount == null ? row.count : `${row.count} transaksi, ${money(row.amount)}`}</dd>
           </div>
-          <span
-            className={`status-pill status-${u.status === 'suspended' ? 'rejected' : 'approved'}`}
-          >
-            {u.status === 'suspended' ? 'Dinonaktifkan' : 'Aktif'}
-          </span>
-          <button
-            className={u.status === 'suspended' ? 'approve-button' : 'reject-button'}
-            onClick={() => setStatus(u)}
-          >
-            {u.status === 'suspended' ? 'Aktifkan' : 'Nonaktifkan'}
-          </button>
-        </div>
-      ))}
-    </div>
+        ))}
+      </dl>
+      {!rows.length && <p>Belum ada data.</p>}
+    </Panel>
+  );
+  return (
+    <>
+      <Stats
+        items={[
+          ['Pendapatan servis', o && money(o.serviceRevenue), 'Pembayaran yang dicatat teknisi'],
+          ['Penjualan produk', o && money(o.orderRevenue), demo ? 'Termasuk transaksi simulasi' : 'Setelah pengembalian dana'],
+          ['Komisi toko', money(r.commission)],
+          ['Pesan WhatsApp gagal', r.failedWhatsApp],
+        ]}
+      />
+      {counts('Tiket servis', r.services, (id) => statuses[id] || id)}
+      {counts('Pesanan', r.orders, (id) => statuses[id] || id)}
+      {counts('Pembayaran pesanan', r.payments, (id) => paymentLabels[id] || id)}
+      <Panel title="Kinerja teknisi">
+        {r.technicians.map((t) => (
+          <Row key={t.userId} title={t.name} text={`${t.delivered} dari ${t.total} tiket diserahkan`}>
+            <span>{t.averageRating ? `Nilai ${Number(t.averageRating).toFixed(1).replace('.', ',')} dari ${t.reviewCount} ulasan` : 'Belum dinilai'}</span>
+          </Row>
+        ))}
+        {!r.technicians.length && <p>Belum ada penugasan.</p>}
+      </Panel>
+    </>
   );
 }
 
-export function AdminSettings({ value, onChange, onSubmit }) {
+function WhatsAppLog(props) {
+  const [source, send] = useAdminList(props, '/admin/notifications?limit=50');
   return (
-    <form className="admin-settings-form" onSubmit={onSubmit}>
-      <div className="admin-table-title">
-        <span className="tiny-label">KONFIGURASI DEMO</span>
-        <h3>Aturan platform yang dapat diubah</h3>
-        <p>Nilai ini berlaku sebagai asumsi awal untuk demonstrasi V1.0.</p>
-      </div>
-      <div className="form-row">
-        <Field
-          label="Komisi platform (%)"
-          value={Math.round((value.commissionRate ?? 0.1) * 100)}
-          onChange={(v) => onChange({ ...value, commissionRate: Number(v) / 100 })}
-          type="number"
-          min={0}
-          max={50}
-        />
-        <Field
-          label="Biaya diagnosis (Rp)"
-          value={value.diagnosisFee || 0}
-          onChange={(v) => onChange({ ...value, diagnosisFee: Number(v) })}
-          type="number"
-          min={0}
-        />
-      </div>
-      <div className="form-row">
-        <Field
-          label="Biaya kunjungan (Rp)"
-          value={value.visitFee || 0}
-          onChange={(v) => onChange({ ...value, visitFee: Number(v) })}
-          type="number"
-          min={0}
-        />
-        <Field
-          label="SLA default (jam)"
-          value={value.slaHours || 24}
-          onChange={(v) => onChange({ ...value, slaHours: Number(v) })}
-          type="number"
-          min={1}
-        />
-      </div>
-      <div className="form-row">
-        <Field
-          label="Garansi phone (hari)"
-          value={value.warrantyDefaults?.phone ?? 30}
-          onChange={(v) =>
-            onChange({
-              ...value,
-              warrantyDefaults: { ...value.warrantyDefaults, phone: Number(v) },
-            })
-          }
-          type="number"
-          min={0}
-        />
-        <Field
-          label="Garansi laptop (hari)"
-          value={value.warrantyDefaults?.laptop ?? 30}
-          onChange={(v) =>
-            onChange({
-              ...value,
-              warrantyDefaults: { ...value.warrantyDefaults, laptop: Number(v) },
-            })
-          }
-          type="number"
-          min={0}
-        />
-      </div>
-      <Field
-        label="Kebijakan pembatalan"
-        value={value.cancellationPolicy || ''}
-        onChange={(v) => onChange({ ...value, cancellationPolicy: v })}
-      >
-        <textarea
-          value={value.cancellationPolicy || ''}
-          onChange={(e) => onChange({ ...value, cancellationPolicy: e.target.value })}
-          maxLength={800}
-        />
-      </Field>
-      <Field
-        label="Kebijakan refund simulasi"
-        value={value.refundPolicy || ''}
-        onChange={(v) => onChange({ ...value, refundPolicy: v })}
-      >
-        <textarea
-          value={value.refundPolicy || ''}
-          onChange={(e) => onChange({ ...value, refundPolicy: e.target.value })}
-          maxLength={800}
-        />
-      </Field>
-      <Field
-        label="Kebijakan retur"
-        value={value.returnPolicy || ''}
-        onChange={(v) => onChange({ ...value, returnPolicy: v })}
-      >
-        <textarea
-          value={value.returnPolicy || ''}
-          onChange={(e) => onChange({ ...value, returnPolicy: e.target.value })}
-          maxLength={800}
-        />
-      </Field>
-      <div className="form-row">
-        <Field
-          label="Masa pengajuan retur (hari)"
-          value={value.returnWindowDays ?? 7}
-          onChange={(v) => onChange({ ...value, returnWindowDays: Number(v) })}
-          type="number"
-          min={1}
-          max={60}
-        />
-      </div>
-      <button className="button button-dark">
-        Simpan kebijakan <Check size={15} />
-      </button>
-    </form>
-  );
-}
-
-export function AdminAudit({ items }) {
-  return (
-    <div className="admin-table-panel">
-      <div className="admin-table-title">
-        <span className="tiny-label">CATATAN PERMANEN</span>
-        <h3>Jejak audit admin</h3>
-        <p>Persetujuan biaya dan perubahan penting tercatat dengan aktor serta waktu.</p>
-      </div>
-      {items.map((a) => (
-        <div className="audit-row" key={a._id}>
-          <span className="audit-icon">
-            <FileCheck2 size={16} />
-          </span>
-          <span>
-            <b>{a.action}</b>
-            <small>
-              {a.entity} #{String(a.entityId).slice(-8)} <i>·</i> Aktor #
-              {String(a.actorId).slice(-8)}
-            </small>
-          </span>
-          <time>{new Date(a.createdAt || a.at).toLocaleString('id-ID')}</time>
-        </div>
-      ))}
-      {!items.length && (
-        <Empty
-          icon={FileCheck2}
-          title="Aktivitas akan tercatat di sini"
-          text="Perubahan status, persetujuan, dan tindakan penting otomatis membuat audit log."
-        />
-      )}
-    </div>
-  );
-}
-
-export function CategoryEditor({ category, onSave }) {
-  const [value, setValue] = useState({ ...category });
-  return (
-    <form
-      className="admin-category-editor"
-      onSubmit={(e) => {
-        e.preventDefault();
-        onSave(value);
-      }}
-    >
-      <div className="form-row">
-        <label>
-          Nama
-          <input
-            required
-            minLength={2}
-            maxLength={80}
-            value={value.name}
-            onChange={(e) => setValue({ ...value, name: e.target.value })}
-          />
-        </label>
-        <label>
-          Perangkat
-          <select
-            value={value.deviceType}
-            onChange={(e) => setValue({ ...value, deviceType: e.target.value })}
+    <Panel title="Pesan WhatsApp" text="Hanya dikirim kepada orang yang sudah menyetujuinya.">
+      <List source={source} empty={{ title: 'Belum ada pesan', text: 'Riwayat pengiriman muncul di sini.' }}>
+        {(n) => (
+          <Row
+            key={n._id}
+            title={n.text}
+            text={`Kepada ${n.recipientName}, ${dateTime(n.createdAt)}`}
+            note={n.whatsappErrorCode && `Kode kesalahan ${n.whatsappErrorCode}`}
           >
-            <option>Phone</option>
-            <option>Laptop</option>
-            <option>Semua</option>
-          </select>
-        </label>
-      </div>
-      <div className="form-row">
-        <label>
-          Minimum (Rp)
-          <input
-            type="number"
-            min="0"
-            max="1000000000"
-            value={value.minPrice}
-            onChange={(e) => setValue({ ...value, minPrice: e.target.value })}
+            <Pill status={n.whatsappStatus || 'pending'}>{whatsappStatuses[n.whatsappStatus] || whatsappStatuses.pending}</Pill>
+            {n.whatsappStatus === 'failed' && (
+              <button className="btn" onClick={() => send(`/admin/notifications/${n._id}/retry`, 'POST', {}, 'Pesan dikirim ulang.')}>
+                Kirim ulang
+              </button>
+            )}
+          </Row>
+        )}
+      </List>
+    </Panel>
+  );
+}
+
+const auditLabels = {
+  Account: 'Akun',
+  Config: 'Pengaturan',
+  BusinessProfile: 'Organisasi bisnis',
+  Dispute: 'Sengketa',
+  Notification: 'Pesan WhatsApp',
+  Order: 'Pesanan',
+  ReturnRequest: 'Retur',
+  Payment: 'Pembayaran',
+  PayoutRequest: 'Pencairan',
+  Product: 'Produk',
+  ProductReview: 'Ulasan produk',
+  RoleApplication: 'Pengajuan peran',
+  ServiceRequest: 'Servis',
+  ServiceQuote: 'Penawaran servis',
+  ServiceReview: 'Ulasan servis',
+  ServiceCategory: 'Jenis servis',
+  Shipment: 'Pengiriman',
+  TechnicianProfile: 'Profil teknisi',
+  SellerProfile: 'Profil penjual',
+  WarrantyClaim: 'Klaim garansi',
+};
+const verbs = {
+  created: 'dibuat',
+  updated: 'diperbarui',
+  registered: 'didaftarkan',
+  added: 'anggota ditambahkan',
+  removed: 'anggota dihapus',
+  retry: 'dikirim ulang',
+  requested: 'diajukan',
+  refunded: 'dana dikembalikan',
+  confirmed: 'dikonfirmasi',
+  reported: 'dilaporkan',
+  archived: 'disembunyikan',
+  assigned: 'ditugaskan',
+  recorded: 'pembayaran dicatat',
+  synced: 'diperbarui',
+  revoked: 'verifikasi dicabut',
+  active: 'diaktifkan',
+  suspended: 'dinonaktifkan',
+  approved: 'disetujui',
+  rejected: 'ditolak',
+  paid: 'dibayar',
+};
+const auditText = ({ action, entity }) => {
+  const last = action.split('.').at(-1);
+  return `${auditLabels[entity] || entity} ${verbs[last] || statuses[last]?.toLowerCase() || last}`;
+};
+function Audit(props) {
+  const [source] = useAdminList(props, '/admin/audit');
+  const users = useLoad(props.apiCall, '/admin/users');
+  return (
+    <Panel title="Jejak perubahan" text="250 catatan terbaru. Catatan ini tidak dapat diubah dari aplikasi.">
+      <List source={source} empty={{ title: 'Belum ada catatan', text: 'Perubahan penting dicatat otomatis.' }}>
+        {(a) => (
+          <Row
+            key={a._id}
+            title={auditText(a)}
+            text={`Oleh ${users.data?.find((u) => u._id === String(a.actorId))?.name || 'sistem'}, nomor ${shortId(a.entityId)}`}
+            note={dateTime(a.createdAt || a.at)}
           />
-        </label>
-        <label>
-          Maksimum (Rp)
-          <input
-            type="number"
-            min="0"
-            max="1000000000"
-            value={value.maxPrice}
-            onChange={(e) => setValue({ ...value, maxPrice: e.target.value })}
-          />
-        </label>
-      </div>
-      <label>
-        Garansi minimum (hari)
-        <input
-          type="number"
-          min="0"
-          max="3650"
-          value={value.warrantyMinimumDays ?? 30}
-          onChange={(e) => setValue({ ...value, warrantyMinimumDays: e.target.value })}
-        />
-      </label>
-      <label>
-        Deskripsi
-        <textarea
-          minLength={5}
-          maxLength={400}
-          value={value.description || ''}
-          onChange={(e) => setValue({ ...value, description: e.target.value })}
-        />
-      </label>
-      <div className="category-editor-actions">
-        <label>
-          <input
-            type="checkbox"
-            checked={!!value.active}
-            onChange={(e) => setValue({ ...value, active: e.target.checked })}
-          />{' '}
-          Aktif
-        </label>
-        <button className="button button-cream button-small">Simpan perubahan</button>
-      </div>
-    </form>
+        )}
+      </List>
+    </Panel>
   );
 }

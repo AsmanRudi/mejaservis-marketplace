@@ -13,6 +13,7 @@ import {
   hasAnyRole,
   isDemo,
   publicStore,
+  publicPolicies,
 } from './shared.js';
 // Hash acak agar email yang tidak terdaftar memakan waktu login yang sama.
 const unknownUserHash = '$2a$12$yvxLm6zuL.FrDa.eYR3LF.pXaBYOyqB495bn8b5Frt/AJM1//EWk2';
@@ -199,6 +200,7 @@ export function registerAuthRoutes(app, { requireAuth, allow }) {
     res.json({
       mode: isDemo() ? 'demo' : 'production',
       store: await publicStore(),
+      policies: await publicPolicies(),
       passwordReset: emailEnabled() || (isDemo() && process.env.PASSWORD_RESET_DEMO === 'true'),
       roles: ROLES,
       serviceStatuses: serviceSteps,

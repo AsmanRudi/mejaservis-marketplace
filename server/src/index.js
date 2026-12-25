@@ -17,7 +17,8 @@ import { Account } from './models.js';
 const app = express();
 const isVercel = process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV);
 // Tanpa ini semua pengunjung berbagi IP proxy Vercel, sehingga batas login terkunci bersama.
-if (isVercel) app.set('trust proxy', 1);
+// Di VPS, nginx meneruskan dari komputer yang sama; tanpa ini semua pengunjung berbagi satu batas login.
+app.set('trust proxy', isVercel ? 1 : 'loopback');
 const server = isVercel ? null : createServer(app);
 const allowedOrigins = new Set(
   (process.env.CLIENT_URLS || process.env.CLIENT_URL || 'http://localhost:5173')

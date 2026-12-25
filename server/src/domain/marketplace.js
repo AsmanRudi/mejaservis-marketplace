@@ -277,6 +277,7 @@ export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
               total,
               shippingCostSnapshot: shipping.cost,
               commissionRateSnapshot: commissionRate,
+              paymentMethod: b.paymentMethod,
             },
           ],
           { session }

@@ -1,393 +1,209 @@
 import { useCallback, useEffect, useState } from 'react';
-import { ArrowRight, BriefcaseBusiness, Check, ChevronRight, CircleHelp, FileCheck2, MessageCircle, Send, ShieldCheck, Sparkles, Star, Store, Truck, Wrench, X } from 'lucide-react';
-import { money, roles, methods, statuses } from '../lib.js';
-import { Field, PageTitle, Empty } from '../ui.jsx';
+import { ArrowRight, Check, MessageCircle, Plus, Send, ShieldCheck, Trash2 } from 'lucide-react';
+import {
+  attempt,
+  compressPhoto,
+  date,
+  dateTime,
+  deviceTypes,
+  methods,
+  money,
+  paymentMethods,
+  shortId,
+  statuses,
+} from '../lib.js';
+import { Empty, Field, List, Loading, PageTitle, Panel, Pill, ServiceRow, ask, deviceName, isAdminRole, useLoad } from '../ui.jsx';
 
-export function ServicesPage({
-  user,
-  products,
-  technicians,
-  requests,
-  onLogin,
-  onCreate,
-  onOpen,
-  initialComplaint,
-  onClearPrefill,
-}) {
-  const [deviceType, setDeviceType] = useState('Phone'),
-    [brand, setBrand] = useState(''),
-    [model, setModel] = useState(''),
-    [categoryId, setCategoryId] = useState(''),
-    [category, setCategory] = useState(''),
-    [complaint, setComplaint] = useState(''),
-    [method, setMethod] = useState('walk_in'),
-    [preferredTechnicianId, setTechnician] = useState(''),
-    [address, setAddress] = useState(''),
-    [scheduledAt, setDate] = useState(''),
-    [busy, setBusy] = useState(false),
-    [businessMode, setBusinessMode] = useState(false),
-    [batchText, setBatchText] = useState(''),
-    [media, setMedia] = useState([]),
-    [mediaError, setMediaError] = useState('');
-  const relevant = products.filter((c) =>
-    deviceType === 'Phone'
-      ? ['Phone', 'Semua'].includes(c.deviceType)
-      : c.deviceType === 'Laptop' || c.deviceType === 'Semua'
+const methodHelp = {
+  walk_in: 'Bawa perangkat ke toko',
+  technician_visit: 'Teknisi datang ke tempat Anda',
+  pickup_delivery: 'Perangkat dijemput lalu diantar kembali',
+};
+const localNow = () =>
+  new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+
+export function ServicesPage({ user, prefill, categories, technicians, requests, notify, onLogin, onCreate, onOpen }) {
+  const [form, setForm] = useState({
+    deviceType: prefill.deviceType || 'Phone',
+    brand: prefill.brand || '',
+    model: prefill.model || '',
+    categoryId: '',
+    complaint: prefill.complaint || '',
+    method: 'walk_in',
+    technicianId: '',
+    address: '',
+    scheduledAt: '',
+    business: Boolean(prefill.business),
+    batch: '',
+  });
+  const [media, setMedia] = useState([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const set = (name) => (value) => setForm((old) => ({ ...old, [name]: value }));
+  const relevant = categories.filter((c) =>
+    ['Semua', form.deviceType === 'Laptop' ? 'Laptop' : 'Phone'].includes(c.deviceType)
   );
-  useEffect(() => {
-    if (!initialComplaint) return;
-    setComplaint(initialComplaint.slice(0, 1500));
-    onClearPrefill?.();
-  }, [initialComplaint, onClearPrefill]);
-  useEffect(() => {
-    if (relevant.length && !relevant.find((x) => x._id === categoryId)) {
-      setCategoryId(relevant[0]._id);
-      setCategory(relevant[0].name);
-    }
-  }, [relevant, categoryId]);
+  const category = relevant.find((c) => c._id === form.categoryId) || relevant[0];
+  const available = technicians.filter((t) => t.methods?.includes(form.method));
   async function addMedia(event) {
-    const files = Array.from(event.target.files || []);
-    if (media.length + files.length > 3) {
-      setMediaError('Maksimal tiga foto per tiket.');
-      event.target.value = '';
-      return;
-    }
-    if (
-      files.some(
-        (file) =>
-          !['image/jpeg', 'image/png', 'image/webp'].includes(file.type) || file.size > 200 * 1024
-      )
-    ) {
-      setMediaError('Gunakan JPEG, PNG, atau WebP maksimal 200 KB per foto.');
-      event.target.value = '';
-      return;
-    }
-    try {
-      const loaded = await Promise.all(
-        files.map(
-          (file) =>
-            new Promise((resolve, reject) => {
-              const reader = new FileReader();
-              reader.onload = () => resolve(reader.result);
-              reader.onerror = reject;
-              reader.readAsDataURL(file);
-            })
-        )
-      );
-      setMedia((old) => [...old, ...loaded]);
-      setMediaError('');
-    } catch {
-      setMediaError('Foto tidak dapat dibaca.');
-    }
+    const files = [...event.target.files];
     event.target.value = '';
+    if (media.length + files.length > 3) return setError('Paling banyak tiga foto.');
+    setError('');
+    await attempt(setError, async () => {
+      const photos = await Promise.all(files.map(compressPhoto));
+      setMedia((old) => [...old, ...photos]);
+    });
   }
   async function submit(e) {
     e.preventDefault();
     if (!user) return onLogin();
+    if (!category) return setError('Toko belum mengatur jenis servis untuk perangkat ini.');
     setBusy(true);
-    try {
-      const common = { brand, model, type: deviceType, category, complaint };
-      const body = {
-        device: common,
-        categoryId,
-        category,
+    setError('');
+    const { brand, model, complaint, method, deviceType } = form;
+    const devices = form.batch
+      .split('\n')
+      .filter((line) => line.trim())
+      .map((line) => {
+        const cells = line.split('|').map((cell) => cell.trim());
+        return {
+          brand: cells[0] || brand,
+          model: cells[1] || model,
+          category: cells[2] || category.name,
+          complaint: cells[3] || complaint,
+          type: /laptop|thinkpad|macbook/i.test(line) ? 'Laptop' : 'Phone',
+        };
+      });
+    await attempt(setError, () =>
+      onCreate({
+        device: { brand, model, type: deviceType },
+        categoryId: category._id,
+        category: category.name,
         complaint,
         method,
-        preferredTechnicianId: preferredTechnicianId || undefined,
-        address: address || undefined,
-        scheduledAt: scheduledAt ? new Date(scheduledAt).toISOString() : undefined,
-        businessRequest: businessMode,
-        media: businessMode ? [] : media,
-      };
-      if (businessMode && batchText.trim())
-        body.devices = batchText
-          .trim()
-          .split('\n')
-          .filter(Boolean)
-          .slice(0, 25)
-          .map((line) => {
-            const [b = brand, m = model, c = category, issue = complaint] = line
-              .split('|')
-              .map((s) => s.trim());
-            return {
-              brand: b,
-              model: m,
-              category: c,
-              complaint: issue,
-              type: /laptop/i.test(`${b} ${m}`) ? 'Laptop' : 'Phone',
-            };
-          });
-      await onCreate(body);
-    } catch (e2) {
-      alert(e2.message);
-    } finally {
-      setBusy(false);
-    }
+        preferredTechnicianId: form.technicianId || undefined,
+        address: method === 'walk_in' ? undefined : form.address,
+        scheduledAt: form.scheduledAt ? new Date(form.scheduledAt).toISOString() : undefined,
+        businessRequest: form.business,
+        media: form.business ? [] : media,
+        ...(form.business && devices.length ? { devices } : {}),
+      })
+    );
+    setBusy(false);
   }
   return (
-    <div className="inner-page services-page">
+    <div className="page">
       <PageTitle
-        kicker="RUANG SERVIS"
-        title={
-          <>
-            Perangkat bermasalah?
-            <br />
-            <em>Mari kita cari solusinya.</em>
-          </>
-        }
-        description="Mulai dengan cerita Anda. Teknisi lokal akan membantu menemukan langkah yang paling tepat—tanpa ada biaya perbaikan sebelum Anda setuju."
+        title="Buat permintaan servis"
+        description="Ceritakan kerusakannya. Teknisi mengirim rincian biaya, dan perbaikan baru dimulai setelah Anda setuju."
       />
-      <div className="service-layout">
-        <form className="form-card service-form" onSubmit={submit}>
-          <div className="form-heading">
-            <span>01</span>
-            <div>
-              <h3>Ceritakan sedikit tentang perangkat Anda</h3>
-              <p>Beberapa detail membantu kami menyiapkan bantuan yang tepat.</p>
-            </div>
-          </div>
-          {user?.roles?.includes('business') && (
-            <label className="toggle-field">
-              <input
-                type="checkbox"
-                checked={businessMode}
-                onChange={(e) => setBusinessMode(e.target.checked)}
-              />
-              <span>
-                <BriefcaseBusiness size={17} /> Permintaan perusahaan (hingga 25 perangkat)
-              </span>
-            </label>
+      <div className="split">
+        <form className="stack" onSubmit={submit}>
+          {user?.roles.includes('business') && (
+            <Field type="checkbox" label="Permintaan perusahaan, sampai 25 perangkat" value={form.business} onChange={set('business')} />
           )}
           <div className="form-row">
-            <Field label="Jenis perangkat" value={deviceType} onChange={(v) => setDeviceType(v)}>
-              <select value={deviceType} onChange={(e) => setDeviceType(e.target.value)}>
-                <option>Phone</option>
-                <option>Laptop</option>
-                <option>Tablet</option>
-                <option>Other</option>
-              </select>
-            </Field>
+            <Field label="Jenis perangkat" value={form.deviceType} onChange={set('deviceType')} options={deviceTypes} />
+            <Field label="Merek" value={form.brand} onChange={set('brand')} placeholder="Samsung" maxLength={50} required />
+          </div>
+          <div className="form-row">
+            <Field label="Model" value={form.model} onChange={set('model')} placeholder="Galaxy S23" maxLength={80} required />
             <Field
-              label="Merek"
-              value={brand}
-              onChange={setBrand}
-              placeholder="Contoh: Samsung"
-              required
-              maxLength={50}
+              label="Jenis servis"
+              value={category?._id}
+              onChange={set('categoryId')}
+              options={Object.fromEntries(relevant.map((c) => [c._id, c.name]))}
+              hint={category && `Kisaran ${money(category.minPrice)} sampai ${money(category.maxPrice)}`}
             />
           </div>
-          <Field
-            label="Model perangkat"
-            value={model}
-            onChange={setModel}
-            placeholder="Contoh: Galaxy S23"
-            required
-            maxLength={80}
-          />
-          <Field
-            label="Kategori servis"
-            value={categoryId}
-            onChange={(id) => {
-              setCategoryId(id);
-              setCategory(products.find((c) => c._id === id)?.name || '');
-            }}
-          >
-            <select
-              value={categoryId}
-              onChange={(e) => {
-                setCategoryId(e.target.value);
-                setCategory(products.find((c) => c._id === e.target.value)?.name || '');
-              }}
-            >
-              {relevant.map((c) => (
-                <option key={c._id} value={c._id}>
-                  {c.name} · {money(c.minPrice)}–{money(c.maxPrice)}
-                </option>
-              ))}
-            </select>
-          </Field>
           <Field
             label="Apa yang terjadi?"
-            value={complaint}
-            onChange={setComplaint}
-            placeholder="Ceritakan kapan masalah mulai terasa dan apa yang Anda amati..."
+            type="textarea"
+            value={form.complaint}
+            onChange={set('complaint')}
+            placeholder="Kapan mulai terasa dan apa yang Anda lihat"
+            minLength={10}
+            maxLength={1500}
             required
-          >
-            <textarea
-              value={complaint}
-              onChange={(e) => setComplaint(e.target.value)}
-              minLength={10}
-              maxLength={1500}
-              required
-              rows={4}
-              placeholder="Ceritakan kapan masalah mulai terasa dan apa yang Anda amati..."
+          />
+          {form.business ? (
+            <Field
+              label="Perangkat lain, satu per baris (boleh dikosongkan)"
+              type="textarea"
+              value={form.batch}
+              onChange={set('batch')}
+              placeholder="Samsung | A54 | Ganti layar | Layar retak setelah jatuh"
+              hint="Urutannya: merek | model | jenis servis | keluhan. Bila diisi, tiket dibuat dari daftar ini."
             />
-          </Field>
-          <label className="field-label">
-            Foto kondisi perangkat (maks. 3)
-            <input
-              type="file"
-              accept="image/jpeg,image/png,image/webp"
-              multiple
-              disabled={businessMode}
-              onChange={addMedia}
-            />
-            <small>
-              JPEG, PNG, atau WebP · maksimal 200 KB per foto. Disimpan pada tiket servis.
-            </small>
-          </label>
-          {mediaError && <p className="form-error">{mediaError}</p>}
-          {media.length > 0 && (
-            <div className="service-media-preview">
-              {media.map((src, index) => (
-                <div key={index}>
-                  <img src={src} alt={`Lampiran kondisi ${index + 1}`} />
-                  <button
-                    type="button"
-                    onClick={() => setMedia((items) => items.filter((_, i) => i !== index))}
-                  >
-                    Hapus
-                  </button>
+          ) : (
+            <div className="field">
+              <label htmlFor="foto-servis">Foto kondisi, paling banyak tiga (boleh dikosongkan)</label>
+              <input id="foto-servis" type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={addMedia} />
+              {media.length > 0 && (
+                <div className="thumbs">
+                  {media.map((src, i) => (
+                    <span key={src.slice(-40) + i}>
+                      <img src={src} alt={`Foto kondisi ${i + 1}`} />
+                      <button type="button" className="link" onClick={() => setMedia((old) => old.filter((_, n) => n !== i))}>
+                        Hapus
+                      </button>
+                    </span>
+                  ))}
                 </div>
-              ))}
+              )}
             </div>
           )}
-          {businessMode && (
-            <Field
-              label="Daftar perangkat (satu perangkat per baris)"
-              value={batchText}
-              onChange={setBatchText}
-            >
-              <textarea
-                rows={4}
-                value={batchText}
-                onChange={(e) => setBatchText(e.target.value)}
-                placeholder={
-                  'Format: merek | model | kategori | keluhan\nSamsung | A54 | Ganti layar | Layar retak setelah terjatuh'
-                }
-              />
-            </Field>
-          )}
-          <div className="service-method-heading">
-            <b>Pilih cara servis yang paling nyaman</b>
-            <small>Metode & biaya yang berlaku dikonfirmasi sebelum jadwal.</small>
-          </div>
-          <div className="method-cards">
-            {[
-              ['walk_in', 'Datang langsung', 'Serahkan perangkat di tempat servis', Store],
-              ['technician_visit', 'Teknisi ke lokasi', 'Kami menemui Anda di Padang', Wrench],
-              ['pickup_delivery', 'Jemput & antar', 'Kurir kami bantu membawa perangkat', Truck],
-            ].map(([id, title, copy, Icon]) => (
-              <button
-                type="button"
-                key={id}
-                className={`method-card ${method === id ? 'method-selected' : ''}`}
-                onClick={() => setMethod(id)}
-              >
-                <Icon size={18} />
-                <span>
-                  <b>{title}</b>
-                  <small>{copy}</small>
-                </span>
-                {method === id && <Check size={15} />}
-              </button>
+          <fieldset className="choices">
+            <legend>Cara servis</legend>
+            {Object.entries(methods).map(([id, label]) => (
+              <label key={id}>
+                <input type="radio" name="method" checked={form.method === id} onChange={() => setForm({ ...form, method: id, technicianId: '' })} />
+                <b>{label}</b>
+                <span>{methodHelp[id]}</span>
+              </label>
             ))}
-          </div>
-          {method !== 'walk_in' && (
-            <Field
-              label={method === 'pickup_delivery' ? 'Alamat penjemputan' : 'Alamat kunjungan'}
-              value={address}
-              onChange={setAddress}
-              placeholder="Jalan, nomor, kelurahan, Padang"
-              required
-              maxLength={240}
-            />
+          </fieldset>
+          {form.method !== 'walk_in' && (
+            <Field label="Alamat lengkap" value={form.address} onChange={set('address')} autoComplete="street-address" maxLength={240} required />
           )}
-          <Field label="Jadwal pilihan (opsional)" value={scheduledAt} onChange={setDate}>
-            <input
-              type="datetime-local"
-              value={scheduledAt}
-              onChange={(e) => setDate(e.target.value)}
-              min={new Date().toISOString().slice(0, 16)}
+          <div className="form-row">
+            <Field label="Jadwal (boleh dikosongkan)" type="datetime-local" value={form.scheduledAt} onChange={set('scheduledAt')} min={localNow()} />
+            <Field
+              label="Teknisi"
+              value={form.technicianId}
+              onChange={set('technicianId')}
+              options={{
+                '': 'Pilihkan untuk saya',
+                ...Object.fromEntries(available.map((t) => [t.userId, t.user?.name || 'Teknisi'])),
+              }}
             />
-          </Field>
-          <Field
-            label="Teknisi pilihan (opsional)"
-            value={preferredTechnicianId}
-            onChange={setTechnician}
-          >
-            <select value={preferredTechnicianId} onChange={(e) => setTechnician(e.target.value)}>
-              <option value="">Rekomendasikan teknisi terbaik</option>
-              {technicians.map((t) => (
-                <option key={t.userId} value={t.userId}>
-                  {t.user?.name || 'Teknisi'} · ★ {t.rating} · {t.areas?.join(', ')}
-                </option>
-              ))}
-            </select>
-          </Field>
-          <div className="estimate-note">
-            <Sparkles size={17} />
-            <span>
-              <b>Diagnosis awal berbantuan AI</b>
-              <small>
-                Hasil berupa indikasi, bukan diagnosis final. Biaya perbaikan menunggu persetujuan
-                Anda.
-              </small>
-            </span>
           </div>
-          <button className="button button-dark button-full" type="submit" disabled={busy}>
-            {busy ? 'Mengirim...' : user ? 'Buat permintaan servis' : 'Masuk untuk melanjutkan'}{' '}
-            <ArrowRight size={15} />
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          <button className="btn btn-primary btn-large" disabled={busy}>
+            {busy ? 'Mengirim…' : user ? 'Kirim permintaan servis' : 'Masuk lalu kirim'}
           </button>
         </form>
-        <aside className="service-aside">
-          <div className="aside-quote">
-            <span className="quote-mark">“</span>
-            <p>
-              Sebelum memperbaiki, kami memastikan Anda tahu apa yang terjadi—dan berapa biayanya.
-            </p>
-            <span className="aside-quote-sign">Prinsip MejaServis · Padang</span>
-          </div>
-          <div className="aside-price">
-            <b>TRANSPARAN SEJAK AWAL</b>
-            <h3>
-              Anda yang
-              <br />
-              menentukan.
-            </h3>
-            <ul>
-              <li>
-                <Check size={15} /> Kisaran harga terlihat sebelum booking
-              </li>
-              <li>
-                <Check size={15} /> Biaya diagnosis diinformasikan dahulu
-              </li>
-              <li>
-                <Check size={15} /> Persetujuan wajib sebelum servis
-              </li>
-              <li>
-                <Check size={15} /> Catatan digital dan riwayat servis
-              </li>
-            </ul>
-            <span className="aside-price-note">
-              <ShieldCheck size={15} /> Harga baru tidak berubah sepihak
-            </span>
-          </div>
-          {user && (
-            <div className="aside-open-requests">
-              <b>Permintaan terbaru</b>
-              {requests.slice(0, 3).map((r) => (
-                <button key={r._id} onClick={() => onOpen(r._id)}>
-                  <span>
-                    <b>
-                      {r.device?.brand} {r.device?.model}
-                    </b>
-                    <small>{statuses[r.status]}</small>
-                  </span>
-                  <ChevronRight size={15} />
-                </button>
+        <aside>
+          {user && requests.length > 0 ? (
+            <Panel title="Permintaan terakhir">
+              {requests.slice(0, 5).map((r) => (
+                <ServiceRow key={r._id} service={r} onClick={() => onOpen(r._id)} />
               ))}
-              {!requests.length && <small>Permintaan servis Anda akan muncul di sini.</small>}
+            </Panel>
+          ) : (
+            <div className="note">
+              <h2>Setelah Anda mengirim</h2>
+              <ol>
+                <li>Teknisi memeriksa perangkat.</li>
+                <li>Anda menerima rincian biaya, lalu menyetujui atau menolaknya.</li>
+                <li>Perbaikan berjalan dan tahapnya terlihat di akun Anda.</li>
+                <li>Garansi terbit saat perangkat diserahkan.</li>
+              </ol>
             </div>
           )}
         </aside>
@@ -396,31 +212,41 @@ export function ServicesPage({
   );
 }
 
-export function ServiceDetail({ id, apiCall, refresh, user, onClose, notify }) {
-  const [data, setData] = useState(null),
-    [error, setError] = useState(''),
-    [note, setNote] = useState(''),
-    [busy, setBusy] = useState(false),
-    [quote, setQuote] = useState({
-      diagnosis: '',
-      diagnosisFee: 0,
-      visitFee: 0,
-      pickupFee: 0,
-      items: [{ description: 'Komponen dan biaya pengerjaan', amount: 0 }],
-      warrantyDays: 30,
-      warrantyTerms:
-        'Garansi sesuai ketentuan servis. Tidak mencakup kerusakan baru, benturan, atau cairan.',
-    }),
-    [tab, setTab] = useState('overview'),
-    [message, setMessage] = useState(''),
-    [reviewRating, setReviewRating] = useState('5'),
-    [reviewText, setReviewText] = useState(''),
-    [reviewBusy, setReviewBusy] = useState(false);
+const flow = ['requested', 'confirmed', 'diagnosing', 'awaiting_approval', 'approved', 'in_progress', 'quality_check', 'completed', 'delivered'];
+const nextStep = {
+  confirmed: ['diagnosing', 'Mulai diagnosis'],
+  approved: ['in_progress', 'Mulai perbaikan'],
+  in_progress: ['quality_check', 'Lanjut ke pemeriksaan kualitas'],
+  quality_check: ['completed', 'Tandai selesai diperbaiki'],
+  completed: ['delivered', 'Serahkan perangkat'],
+};
+
+export async function claimWarranty(apiCall, notify, serviceId) {
+  const values = await ask({
+    title: 'Klaim garansi',
+    text: 'Jelaskan masalah yang muncul lagi setelah servis.',
+    fields: [{ name: 'description', label: 'Masalahnya', type: 'textarea', minLength: 10, maxLength: 1200, required: true }],
+    confirm: 'Kirim klaim',
+  });
+  return (
+    values &&
+    attempt(
+      notify,
+      () => apiCall(`/services/${serviceId}/warranty-claims`, { method: 'POST', body: values }),
+      'Klaim garansi dikirim.'
+    )
+  );
+}
+
+export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
+  const [data, setData] = useState(null);
+  const [error, setError] = useState('');
+  const [tab, setTab] = useState('overview');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
   const load = useCallback(async () => {
     try {
-      const x = await apiCall(`/services/${id}`);
-      setData(x);
-      setError('');
+      setData(await apiCall(`/services/${id}`));
     } catch (e) {
       setError(e.message);
     }
@@ -428,607 +254,496 @@ export function ServiceDetail({ id, apiCall, refresh, user, onClose, notify }) {
   useEffect(() => {
     load();
   }, [load]);
-  async function status(next) {
+  if (error) return <Empty title="Tiket belum dapat dibuka" text={error} />;
+  if (!data) return <Loading text="Memuat tiket servis" />;
+
+  const s = data.request;
+  const admin = user.roles.some(isAdminRole);
+  const technicianRole = user.roles.some((r) => r.startsWith('technician'));
+  const technician = technicianRole && String(s.technicianId) === user.id;
+  const customer = String(s.customerId) === user.id;
+  const works = technician || admin;
+  const approved = data.quotes.find((q) => q._id === s.approvedQuoteId);
+  const pending = data.quotes.find((q) => q._id === s.currentQuoteId && q.status === 'pending');
+  const canQuote = technician && ['confirmed', 'diagnosing', 'awaiting_approval', 'approved'].includes(s.status);
+  const needsPayment = works && !s.payment && approved?.total > 0 && ['in_progress', 'quality_check', 'completed'].includes(s.status);
+  const next = works && nextStep[s.status];
+  const blockedByPayment = s.status === 'completed' && needsPayment;
+
+  async function act(path, options, success) {
     setBusy(true);
-    try {
-      await apiCall(`/services/${id}/status`, { method: 'PATCH', body: { status: next, note } });
-      await load();
-      await refresh();
-      notify('Status servis diperbarui.');
-    } catch (e) {
-      notify(e.message);
-    } finally {
-      setBusy(false);
-    }
-  }
-  async function decision(quoteId, decision) {
-    try {
-      await apiCall(`/services/${id}/quotes/${quoteId}/decision`, {
-        method: 'POST',
-        body: { decision },
-      });
-      await load();
-      await refresh();
-      notify(
-        decision === 'approve'
-          ? 'Penawaran disetujui.'
-          : 'Penawaran ditolak; teknisi dapat mengirim revisi.'
-      );
-    } catch (e) {
-      notify(e.message);
-    }
-  }
-  async function sendQuote(e) {
-    e.preventDefault();
-    try {
-      const parsed = {
-        ...quote,
-        diagnosisFee: Number(quote.diagnosisFee),
-        visitFee: Number(quote.visitFee),
-        pickupFee: Number(quote.pickupFee),
-        warrantyDays: Number(quote.warrantyDays),
-        items: quote.items.map((i) => ({ ...i, amount: Number(i.amount) })),
-      };
-      await apiCall(`/services/${id}/quotes`, { method: 'POST', body: parsed });
-      await load();
-      await refresh();
-      notify('Penawaran dikirim untuk persetujuan pelanggan.');
-    } catch (e) {
-      notify(e.message);
-    }
-  }
-  async function sendMessage(e) {
-    e.preventDefault();
-    if (!message.trim()) return;
-    try {
-      await apiCall(`/services/${id}/messages`, { method: 'POST', body: { text: message } });
-      setMessage('');
-      await load();
-    } catch (e) {
-      notify(e.message);
-    }
-  }
-  async function sendReview(e) {
-    e.preventDefault();
-    setReviewBusy(true);
-    try {
-      await apiCall(`/services/${id}/reviews`, {
-        method: 'POST',
-        body: { rating: Number(reviewRating), review: reviewText },
-      });
-      setReviewText('');
-      await load();
-      await refresh();
-      notify('Terima kasih, ulasan servis Anda tersimpan.');
-    } catch (e) {
-      notify(e.message);
-    } finally {
-      setReviewBusy(false);
-    }
-  }
-  if (error)
-    return (
-      <div className="service-detail-modal">
-        <button className="modal-x" onClick={onClose}>
-          <X size={18} />
-        </button>
-        <Empty icon={CircleHelp} title="Belum dapat membuka tiket" text={error} />
-      </div>
+    const ok = await attempt(
+      notify,
+      async () => {
+        await apiCall(`/services/${id}${path}`, options);
+        await load();
+        await refresh();
+      },
+      success
     );
-  if (!data)
-    return (
-      <div className="modal-loading">
-        <span className="spinner" /> Memuat catatan servis
-      </div>
-    );
-  const s = data.request,
-    latest = data.quotes?.[0],
-    technician =
-      ['technician_internal', 'technician_partner'].some((r) => user?.roles?.includes(r)) &&
-      String(s.technicianId) === user?.id,
-    customer = String(s.customerId) === user?.id;
-  return (
-    <div className="service-detail-modal">
-      <button className="modal-x" onClick={onClose}>
-        <X size={18} />
+    setBusy(false);
+    return ok;
+  }
+  const move = (status, note, success = 'Status servis diperbarui.') =>
+    act('/status', { method: 'PATCH', body: { status, note } }, success);
+  async function cancel() {
+    if (await ask({ title: 'Batalkan permintaan ini?', text: 'Tiket ditutup dan tidak dapat dibuka lagi.', confirm: 'Batalkan permintaan', danger: true }))
+      move('cancelled', 'Permintaan dibatalkan.', 'Permintaan dibatalkan.');
+  }
+  async function dispute() {
+    const values = await ask({
+      title: 'Laporkan masalah ke admin',
+      text: 'Admin meninjau tiket ini. Pengerjaan berhenti sementara.',
+      fields: [{ name: 'note', label: 'Apa masalahnya?', type: 'textarea', minLength: 10, maxLength: 500, required: true }],
+      confirm: 'Kirim laporan',
+    });
+    if (values) move('disputed', values.note, 'Laporan dikirim ke admin.');
+  }
+  async function reject(quote) {
+    if (await ask({ title: 'Tolak penawaran ini?', text: 'Teknisi dapat mengirim penawaran baru.', confirm: 'Tolak penawaran', danger: true }))
+      act(`/quotes/${quote._id}/decision`, { method: 'POST', body: { decision: 'reject' } }, 'Penawaran ditolak.');
+  }
+  async function recordPayment() {
+    const values = await ask({
+      title: 'Catat pembayaran servis',
+      text: `Total penawaran yang disetujui ${money(approved.total)}.`,
+      fields: [
+        { name: 'method', label: 'Dibayar lewat', value: 'cash', options: { cash: 'Tunai', transfer: 'Transfer', qris: 'QRIS' } },
+        { name: 'amount', label: 'Jumlah diterima (Rp)', type: 'number', min: 0, max: 1000000000, value: approved.total, required: true },
+        { name: 'note', label: 'Catatan, wajib bila jumlahnya berbeda', maxLength: 300 },
+      ],
+      confirm: 'Catat pembayaran',
+    });
+    if (values)
+      act('/payment', { method: 'POST', body: { ...values, amount: Number(values.amount) } }, 'Pembayaran dicatat.');
+  }
+  async function decideClaim(claim, decision) {
+    const title = decision === 'approved' ? 'Setujui klaim' : 'Tolak klaim';
+    const values = await ask({
+      title,
+      fields: [{ name: 'reason', label: 'Catatan untuk pelanggan', type: 'textarea', minLength: 5, maxLength: 500, required: true }],
+      confirm: title,
+      danger: decision === 'rejected',
+    });
+    if (
+      values &&
+      (await attempt(
+        notify,
+        () => apiCall(`/warranty-claims/${claim._id}`, { method: 'PATCH', body: { ...values, decision } }),
+        'Klaim diperbarui.'
+      ))
+    )
+      load();
+  }
+  async function review() {
+    const values = await ask({
+      title: 'Beri ulasan servis',
+      fields: [
+        { name: 'rating', label: 'Penilaian', value: '5', options: { 5: '5, sangat puas', 4: '4, puas', 3: '3, cukup', 2: '2, kurang puas', 1: '1, tidak puas' } },
+        { name: 'review', label: 'Pengalaman Anda', type: 'textarea', minLength: 10, maxLength: 1000, required: true },
+      ],
+      confirm: 'Kirim ulasan',
+    });
+    if (values)
+      act('/reviews', { method: 'POST', body: { ...values, rating: Number(values.rating) } }, 'Terima kasih, ulasan tersimpan.');
+  }
+  const tabs = [
+    ['overview', 'Ringkasan'],
+    ['quotes', `Biaya (${data.quotes.length})`],
+    ['messages', `Pesan (${data.messages.length})`],
+    ['history', 'Riwayat'],
+  ];
+  const quoteDecision = (quote) => (
+    <div className="actions">
+      <button
+        className="btn btn-primary"
+        disabled={busy}
+        onClick={() => act(`/quotes/${quote._id}/decision`, { method: 'POST', body: { decision: 'approve' } }, 'Penawaran disetujui.')}
+      >
+        Setujui {money(quote.total)}
       </button>
-      <div className="detail-topline">
-        <span className="tiny-label">TIKET SERVIS · #{String(s._id).slice(-6).toUpperCase()}</span>
-        <span className={`status-pill status-${s.status}`}>{statuses[s.status]}</span>
+      <button className="btn" disabled={busy} onClick={() => reject(quote)}>
+        Tolak
+      </button>
+    </div>
+  );
+  return (
+    <div className="stack">
+      <div>
+        <h2>{deviceName(s)}</h2>
+        <p>
+          Tiket {shortId(s._id)}. {s.category}, {methods[s.method].toLowerCase()}.
+        </p>
+        <Pill status={s.status} />
       </div>
-      <h2>
-        {s.device?.brand} {s.device?.model}
-      </h2>
-      <p>
-        {s.category} <i>·</i> {methods[s.method]}
-      </p>
-      <div className="detail-tabs">
-        <button className={tab === 'overview' ? 'active' : ''} onClick={() => setTab('overview')}>
-          Ringkasan
-        </button>
-        <button className={tab === 'quotes' ? 'active' : ''} onClick={() => setTab('quotes')}>
-          Penawaran ({data.quotes.length})
-        </button>
-        <button className={tab === 'messages' ? 'active' : ''} onClick={() => setTab('messages')}>
-          Pesan ({data.messages.length})
-        </button>
-        <button className={tab === 'history' ? 'active' : ''} onClick={() => setTab('history')}>
-          Riwayat
-        </button>
-        {customer && s.status === 'delivered' && (
-          <button className={tab === 'review' ? 'active' : ''} onClick={() => setTab('review')}>
-            Ulasan
-          </button>
-        )}
-      </div>
-      {tab === 'overview' && (
-        <div className="detail-body">
-          <div className="detail-description">
-            <b>Keluhan</b>
-            <p>{s.complaint}</p>
-            {s.media?.length > 0 && (
-              <div className="service-media-gallery">
-                {s.media.map((src, index) => (
-                  <img key={index} src={src} alt={`Foto perangkat ${index + 1}`} />
-                ))}
-              </div>
-            )}
-            <b>Diagnosis awal berbantuan AI</b>
-            <div className={`ai-report ${s.diagnosis?.safetyFlag ? 'safety-report' : ''}`}>
-              <Sparkles size={16} />
-              <span>
-                {s.diagnosis?.summary}
-                <small>{s.diagnosis?.disclaimer}</small>
-              </span>
-            </div>
-            <div className="service-timeline">
-              <b>Proses servis</b>
-              {[
-                'requested',
-                'confirmed',
-                'diagnosing',
-                'awaiting_approval',
-                'approved',
-                'in_progress',
-                'quality_check',
-                'completed',
-                'delivered',
-              ].map((st, i) => (
-                <div
-                  className={`timeline-row ${s.status === st ? 'current' : data.activity.some((a) => a.event === st) ? 'done' : ''}`}
-                  key={st}
-                >
-                  <span>{i + 1}</span>
-                  <b>{statuses[st]}</b>
-                </div>
-              ))}
-            </div>
-          </div>
-          <aside className="detail-side-card">
-            <span className="tiny-label">PERANGKAT ANDA</span>
-            <p>
-              {s.device?.type} <i>·</i> Tiket {String(s._id).slice(-6).toUpperCase()}
-            </p>
-            <span className="tiny-label">TEKNISI</span>
-            <p>{s.technician?.name || 'Mencari teknisi'}</p>
-            <span className="tiny-label">BIAYA DIAGNOSIS</span>
-            <p>{s.currentQuoteId ? money(latest?.diagnosisFee) : 'Belum ditetapkan'}</p>
-            {latest && (
-              <>
-                <span className="tiny-label">TOTAL PENAWARAN</span>
-                <p>
-                  <b>{money(latest.total)}</b>
-                </p>
-              </>
-            )}
-            <span className="tiny-label">PERSYETUJUAN</span>
-            <p>{s.quoteApproved ? 'Telah disetujui' : 'Pekerjaan berbayar belum diizinkan'}</p>
-          </aside>
+      {customer && pending && s.status === 'awaiting_approval' && (
+        <div className="note">
+          <h3>Biaya {money(pending.total)} menunggu jawaban Anda</h3>
+          <p>{pending.diagnosis}</p>
+          {quoteDecision(pending)}
         </div>
       )}
-      {tab === 'quotes' && (
-        <div className="detail-body quote-body">
-          {data.quotes.map((q) => (
-            <div className="quote-card" key={q._id}>
-              <div className="quote-card-top">
-                <span>
-                  <b>Penawaran revisi {q.revision}</b>
-                  <small>{new Date(q.createdAt).toLocaleString('id-ID')}</small>
-                </span>
-                <span className={`status-pill status-${q.status}`}>
-                  {q.status === 'pending'
-                    ? 'Menunggu keputusan'
-                    : q.status === 'approved'
-                      ? 'Disetujui'
-                      : 'Ditolak'}
-                </span>
-              </div>
-              <p>{q.diagnosis}</p>
-              <div className="quote-items">
-                {q.items.map((i, n) => (
-                  <div key={n}>
-                    <span>{i.description}</span>
-                    <b>{money(i.amount)}</b>
-                  </div>
-                ))}
-              </div>
-              <div className="quote-fees">
-                <span>Diagnosis · {money(q.diagnosisFee)}</span>
-                <span>Kunjungan · {money(q.visitFee)}</span>
-                <span>Penjemputan · {money(q.pickupFee)}</span>
-              </div>
-              <div className="quote-total">
-                <span>Total biaya yang diajukan</span>
-                <b>{money(q.total)}</b>
-              </div>
-              <small>
-                Garansi snapshot: {q.warrantyDays} hari · {q.warrantyTerms}
-              </small>
-              {customer && q.status === 'pending' && (
-                <div className="quote-actions">
-                  <button className="button button-dark" onClick={() => decision(q._id, 'approve')}>
-                    Setujui & lanjutkan <Check size={14} />
-                  </button>
-                  <button className="button button-cream" onClick={() => decision(q._id, 'reject')}>
-                    Tolak penawaran
-                  </button>
-                </div>
-              )}
-            </div>
-          ))}
-          {!data.quotes.length && (
-            <Empty
-              icon={FileCheck2}
-              title="Belum ada penawaran"
-              text="Teknisi mengirimkan rincian biaya setelah diagnosis perangkat."
-            />
-          )}
-          {technician && (
-            <form className="quote-create-form" onSubmit={sendQuote}>
-              <b>Kirim penawaran terperinci</b>
-              <Field
-                label="Ringkasan diagnosis"
-                value={quote.diagnosis}
-                onChange={(v) => setQuote({ ...quote, diagnosis: v })}
-                required
-              />
-              <div className="form-row">
-                <Field
-                  label="Biaya diagnosis (Rp)"
-                  type="number"
-                  value={quote.diagnosisFee}
-                  onChange={(v) => setQuote({ ...quote, diagnosisFee: v })}
-                />
-                <Field
-                  label="Biaya kunjungan (Rp)"
-                  type="number"
-                  value={quote.visitFee}
-                  onChange={(v) => setQuote({ ...quote, visitFee: v })}
-                />
-              </div>
-              <div className="form-row">
-                <Field
-                  label="Biaya penjemputan (Rp)"
-                  type="number"
-                  value={quote.pickupFee}
-                  onChange={(v) => setQuote({ ...quote, pickupFee: v })}
-                />
-                <Field
-                  label="Komponen & pengerjaan (Rp)"
-                  type="number"
-                  value={quote.items[0].amount}
-                  onChange={(v) =>
-                    setQuote({
-                      ...quote,
-                      items: [{ description: quote.items[0].description, amount: v }],
-                    })
-                  }
-                />
-              </div>
-              <Field
-                label="Garansi (hari)"
-                type="number"
-                value={quote.warrantyDays}
-                onChange={(v) => setQuote({ ...quote, warrantyDays: v })}
-              />
-              <Field
-                label="Ketentuan garansi"
-                value={quote.warrantyTerms}
-                onChange={(v) => setQuote({ ...quote, warrantyTerms: v })}
-              />
-              <button className="button button-dark">
-                Kirim penawaran <ArrowRight size={15} />
-              </button>
-            </form>
-          )}
-        </div>
-      )}
-      {tab === 'messages' && (
-        <div className="chat-panel">
-          {data.messages.map((m) => (
-            <div
-              key={m._id}
-              className={`chat-message ${String(m.userId) === user?.id ? 'mine' : ''}`}
-            >
-              <span>{m.text}</span>
-              <small>{new Date(m.createdAt).toLocaleString('id-ID')}</small>
-            </div>
-          ))}
-          {!data.messages.length && (
-            <Empty
-              icon={MessageCircle}
-              title="Percakapan dimulai di sini"
-              text="Pesan terkait servis tersimpan bersama tiket Anda."
-            />
-          )}
-          <form onSubmit={sendMessage} className="chat-compose">
-            <input
-              value={message}
-              onChange={(e) => setMessage(e.target.value)}
-              placeholder="Tulis pesan tentang servis ini..."
-            />
-            <button aria-label="Kirim pesan">
-              <Send size={16} />
-            </button>
-          </form>
-        </div>
-      )}
-      {tab === 'history' && (
-        <div className="activity-list">
-          {[...data.activity].reverse().map((a, i) => (
-            <div key={i}>
-              <span>
-                <Check size={13} />
-              </span>
-              <div>
-                <b>{statuses[a.event] || a.event}</b>
-                <small>
-                  {a.note} · {new Date(a.at).toLocaleString('id-ID')}
-                </small>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
-      {tab === 'review' && customer && s.status === 'delivered' && (
-        <div className="detail-body quote-body">
-          {data.review ? (
-            <div className="quote-card">
-              <b>Ulasan Anda · {'★'.repeat(data.review.rating)}</b>
-              <p>{data.review.review}</p>
-              <small>{new Date(data.review.createdAt).toLocaleString('id-ID')}</small>
-            </div>
-          ) : (
-            <form className="quote-create-form" onSubmit={sendReview}>
-              <b>Bagaimana pengalaman servis Anda?</b>
-              <Field label="Penilaian" value={reviewRating} onChange={setReviewRating}>
-                <select value={reviewRating} onChange={(e) => setReviewRating(e.target.value)}>
-                  <option value="5">5 · Sangat puas</option>
-                  <option value="4">4 · Puas</option>
-                  <option value="3">3 · Cukup</option>
-                  <option value="2">2 · Kurang puas</option>
-                  <option value="1">1 · Tidak puas</option>
-                </select>
-              </Field>
-              <Field label="Ceritakan pengalaman Anda" value={reviewText} onChange={setReviewText}>
-                <textarea
-                  value={reviewText}
-                  onChange={(e) => setReviewText(e.target.value)}
-                  required
-                  minLength={10}
-                  maxLength={1000}
-                  rows={4}
-                  placeholder="Apa yang sudah berjalan baik atau perlu diperbaiki?"
-                />
-              </Field>
-              <button className="button button-dark" disabled={reviewBusy}>
-                {reviewBusy ? 'Menyimpan…' : 'Kirim ulasan'} <Star size={14} />
-              </button>
-            </form>
-          )}
-        </div>
-      )}
-      <div className="detail-bottom-actions">
-        {customer && s.status === 'awaiting_approval' && (
-          <button className="button button-dark" onClick={() => setTab('quotes')}>
-            Tinjau penawaran <ArrowRight size={14} />
+      <div className="actions">
+        {technicianRole && s.status === 'requested' && (technician || !s.technicianId) && (
+          <button className="btn btn-primary" disabled={busy} onClick={() => act('/assign', { method: 'POST', body: {} }, 'Tugas diterima.')}>
+            Terima tugas
           </button>
         )}
-        {technician && s.status === 'requested' && (
-          <button
-            className="button button-dark"
-            onClick={async () => {
-              try {
-                await apiCall(`/services/${id}/assign`, { method: 'POST', body: {} });
-                await load();
-                await refresh();
-                notify('Anda menerima tiket.');
-              } catch (e) {
-                notify(e.message);
-              }
-            }}
-          >
-            Terima tugas <Check size={14} />
+        {canQuote && s.status !== 'approved' && (
+          <button className="btn btn-primary" onClick={() => setTab('quotes')}>
+            {s.status === 'awaiting_approval' ? 'Lihat atau revisi biaya' : 'Kirim penawaran biaya'}
           </button>
         )}
-        {technician && s.status === 'confirmed' && (
-          <button className="button button-cream" onClick={() => status('diagnosing')}>
-            Mulai diagnosis <ArrowRight size={14} />
+        {needsPayment && (
+          <button className={`btn ${blockedByPayment ? 'btn-primary' : ''}`} disabled={busy} onClick={recordPayment}>
+            Catat pembayaran
           </button>
         )}
-        {technician && s.status === 'approved' && (
-          <button className="button button-dark" onClick={() => status('in_progress')}>
-            Mulai perbaikan <Wrench size={14} />
+        {next && !blockedByPayment && (
+          <button className={`btn ${s.status === 'confirmed' ? '' : 'btn-primary'}`} disabled={busy} onClick={() => move(next[0])}>
+            {next[1]}
           </button>
         )}
-        {technician && s.status === 'in_progress' && (
-          <button className="button button-dark" onClick={() => status('quality_check')}>
-            Pemeriksaan kualitas <Check size={14} />
-          </button>
-        )}
-        {technician && s.status === 'quality_check' && (
-          <button className="button button-dark" onClick={() => status('completed')}>
-            Tandai selesai <Check size={14} />
-          </button>
-        )}
-        {technician && s.status === 'completed' && (
-          <button className="button button-dark" onClick={() => status('delivered')}>
-            Perangkat diserahkan <Check size={14} />
-          </button>
-        )}
-        {customer && ['requested', 'confirmed'].includes(s.status) && (
-          <button className="button button-cream" onClick={() => status('cancelled')}>
-            Batalkan permintaan
+        {customer && s.status === 'delivered' && !data.review && s.technicianId && (
+          <button className="btn btn-primary" onClick={review}>
+            Beri ulasan
           </button>
         )}
         {customer && s.status === 'delivered' && data.warranty && (
-          <button
-            className="button button-cream"
-            onClick={async () => {
-              const description = prompt('Jelaskan masalah garansi (minimal 10 karakter)');
-              if (!description) return;
-              try {
-                await apiCall(`/services/${id}/warranty-claims`, {
-                  method: 'POST',
-                  body: { description },
-                });
-                await load();
-                notify('Klaim garansi dikirim.');
-              } catch (e) {
-                notify(e.message);
-              }
-            }}
-          >
-            Ajukan klaim garansi
+          <button className="btn" onClick={async () => (await claimWarranty(apiCall, notify, id)) && load()}>
+            Klaim garansi
+          </button>
+        )}
+        {(customer || admin) && ['requested', 'confirmed'].includes(s.status) && (
+          <button className="btn" onClick={cancel}>
+            Batalkan permintaan
+          </button>
+        )}
+        {customer && !['requested', 'confirmed', 'cancelled', 'disputed'].includes(s.status) && (
+          <button className="btn" onClick={dispute}>
+            Laporkan masalah
           </button>
         )}
       </div>
+      <div className="tabs" role="tablist">
+        {tabs.map(([key, label]) => (
+          <button key={key} role="tab" aria-selected={tab === key} onClick={() => setTab(key)}>
+            {label}
+          </button>
+        ))}
+      </div>
+      {tab === 'overview' && (
+        <div className="split">
+          <div className="stack">
+            <dl className="facts">
+              <div>
+                <dt>Keluhan</dt>
+                <dd>{s.complaint}</dd>
+              </div>
+              {s.customer && !customer && (
+                <div>
+                  <dt>Pelanggan</dt>
+                  <dd>{s.customer.name}</dd>
+                </div>
+              )}
+              <div>
+                <dt>Teknisi</dt>
+                <dd>{s.technician?.name || 'Belum ditentukan'}</dd>
+              </div>
+              {s.scheduledAt && (
+                <div>
+                  <dt>Jadwal</dt>
+                  <dd>{dateTime(s.scheduledAt)}</dd>
+                </div>
+              )}
+              {s.address && (
+                <div>
+                  <dt>Alamat</dt>
+                  <dd>{s.address}</dd>
+                </div>
+              )}
+              <div>
+                <dt>Biaya</dt>
+                <dd>{approved ? `${money(approved.total)}, disetujui` : pending ? `${money(pending.total)}, menunggu persetujuan` : 'Belum ada penawaran'}</dd>
+              </div>
+              {s.payment && (
+                <div>
+                  <dt>Pembayaran</dt>
+                  <dd>
+                    {money(s.payment.amount)}, {paymentMethods[s.payment.method]}, {dateTime(s.payment.at)}
+                    {s.payment.note && `. ${s.payment.note}`}
+                  </dd>
+                </div>
+              )}
+              {data.warranty && (
+                <div>
+                  <dt>Garansi</dt>
+                  <dd>Sampai {date(data.warranty.expiresAt)}</dd>
+                </div>
+              )}
+              {data.review && (
+                <div>
+                  <dt>Ulasan</dt>
+                  <dd>
+                    {data.review.rating} dari 5. {data.review.review}
+                  </dd>
+                </div>
+              )}
+            </dl>
+            {data.claims.map((c) => (
+              <div className="note" key={c._id}>
+                <h3>Klaim garansi</h3>
+                <p>{c.description}</p>
+                <Pill status={c.status}>{c.status === 'approved' ? 'Disetujui' : undefined}</Pill>
+                {c.decisionReason && <p>Jawaban toko: {c.decisionReason}</p>}
+                {works && ['open', 'investigating'].includes(c.status) && (
+                  <div className="actions">
+                    <button className="btn btn-primary" onClick={() => decideClaim(c, 'approved')}>
+                      Setujui klaim
+                    </button>
+                    <button className="btn" onClick={() => decideClaim(c, 'rejected')}>
+                      Tolak klaim
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+            {s.diagnosis?.safetyFlag && (
+              <p className="error" role="alert">
+                {s.diagnosis.summary}
+              </p>
+            )}
+            {s.media?.length > 0 && (
+              <div className="photos">
+                {s.media.map((src, i) => (
+                  <a key={i} href={src} target="_blank" rel="noreferrer">
+                    <img src={src} alt={`Foto kondisi ${i + 1}`} loading="lazy" />
+                  </a>
+                ))}
+              </div>
+            )}
+          </div>
+          <ol className="timeline">
+            {flow.map((step) => {
+              const at = data.activity.findLast((a) => a.event === step)?.at;
+              const done = flow.indexOf(step) < flow.indexOf(s.status);
+              return (
+                <li key={step} className={done ? 'done' : ''} aria-current={step === s.status ? 'step' : undefined}>
+                  <span>{done && <Check size={15} />}</span>
+                  <b>{statuses[step]}</b>
+                  {at && (done || step === s.status) && <small>{dateTime(at)}</small>}
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+      )}
+      {tab === 'quotes' && (
+        <div className="stack">
+          {data.quotes.map((q) => (
+            <article className="quote" key={q._id}>
+              <header>
+                <h3>Penawaran {q.revision}</h3>
+                <Pill status={q.status} />
+              </header>
+              <p>{q.diagnosis}</p>
+              <dl className="sums">
+                {[
+                  ...q.items.map((i) => [i.description, i.amount]),
+                  ['Diagnosis', q.diagnosisFee],
+                  ['Kunjungan', q.visitFee],
+                  ['Penjemputan', q.pickupFee],
+                ]
+                  .filter(([, amount]) => amount > 0)
+                  .map(([label, amount], i) => (
+                    <div key={i}>
+                      <dt>{label}</dt>
+                      <dd>{money(amount)}</dd>
+                    </div>
+                  ))}
+                <div className="total">
+                  <dt>Total</dt>
+                  <dd>{money(q.total)}</dd>
+                </div>
+              </dl>
+              <small>
+                Garansi {q.warrantyDays} hari. {q.warrantyTerms}
+              </small>
+              {customer && pending?._id === q._id && s.status === 'awaiting_approval' && quoteDecision(q)}
+            </article>
+          ))}
+          {!data.quotes.length && !canQuote && (
+            <Empty title="Belum ada penawaran" text="Teknisi mengirim rincian biaya setelah memeriksa perangkat." />
+          )}
+          {canQuote && <QuoteForm busy={busy} onSend={(body) => act('/quotes', { method: 'POST', body }, 'Penawaran dikirim ke pelanggan.')} />}
+        </div>
+      )}
+      {tab === 'messages' && (
+        <Chat
+          messages={data.messages}
+          userId={user.id}
+          draft={message}
+          onDraft={setMessage}
+          onSend={async () => {
+            if (await attempt(notify, () => apiCall(`/services/${id}/messages`, { method: 'POST', body: { text: message } }))) {
+              setMessage('');
+              load();
+            }
+          }}
+        />
+      )}
+      {tab === 'history' && (
+        <ul className="history">
+          {data.activity.toReversed().map((a, i) => (
+            <li key={i}>
+              <b>{a.event === 'payment' ? 'Pembayaran' : statuses[a.event] || a.event}</b>
+              <span>{a.note}</span>
+              <small>{dateTime(a.at)}</small>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
 
-export function WarrantyPage({ user, apiCall, onLogin }) {
-  const [claims, setClaims] = useState([]),
-    [error, setError] = useState('');
-  useEffect(() => {
-    if (user)
-      apiCall('/services')
-        .then((rows) =>
-          Promise.all(
-            // Garansi baru terbit setelah perangkat diserahkan.
-            rows.filter((s) => ['delivered', 'disputed'].includes(s.status)).map(async (s) => {
-              const d = await apiCall(`/services/${s._id}`);
-              return { service: s, ...d };
-            })
-          )
-        )
-        .then(setClaims)
-        .catch((e) => setError(e.message));
-  }, [apiCall, user]);
-  if (!user)
-    return (
-      <div className="inner-page">
-        <PageTitle
-          kicker="GARANSI MEJASERVIS"
-          title={
-            <>
-              Dukungan yang tetap
-              <br />
-              <em>menyertai setelah servis.</em>
-            </>
-          }
-          description="Masuk untuk melihat sertifikat garansi digital dan riwayat klaim Anda."
-        />
-        <button className="button button-dark" onClick={onLogin}>
-          Masuk ke akun <ArrowRight size={15} />
-        </button>
-      </div>
-    );
-  const warranties = claims.filter((x) => x.warranty);
+function QuoteForm({ onSend, busy }) {
+  const [form, setForm] = useState({
+    diagnosis: '',
+    diagnosisFee: 0,
+    visitFee: 0,
+    pickupFee: 0,
+    warrantyDays: 30,
+    warrantyTerms: 'Tidak mencakup kerusakan baru, benturan, atau cairan.',
+  });
+  const [items, setItems] = useState([{ description: '', amount: '' }]);
+  const field = (name, props) => (
+    <Field value={form[name]} onChange={(v) => setForm({ ...form, [name]: v })} {...props} />
+  );
+  const setItem = (index, patch) => setItems(items.map((item, i) => (i === index ? { ...item, ...patch } : item)));
+  const total = [form.diagnosisFee, form.visitFee, form.pickupFee, ...items.map((i) => i.amount)].reduce((sum, n) => sum + Number(n), 0);
+  const rupiah = { type: 'number', min: 0, max: 1000000000 };
   return (
-    <div className="inner-page warranty-page">
-      <PageTitle
-        kicker="GARANSI & KLAIM"
-        title={
-          <>
-            Layanan selesai.
-            <br />
-            <em>Perhatian tetap berlanjut.</em>
-          </>
-        }
-        description="Sertifikat digital menyimpan masa berlaku dan ketentuan garansi yang disetujui untuk setiap transaksi."
-      />
-      {error && <p className="form-error">{error}</p>}
-      <div className="warranty-list">
-        {warranties.map((x) => (
-          <article className="warranty-card" key={x._id}>
-            <div className="warranty-card-head">
-              <span>
-                <ShieldCheck size={22} />
-              </span>
-              <span className="tiny-label">SERTIFIKAT GARANSI DIGITAL</span>
-              <span className="status-pill status-delivered">AKTIF</span>
-            </div>
-            <h3>
-              {x.request.device?.brand} {x.request.device?.model}
-            </h3>
-            <p>
-              {x.request.category} <i>·</i> Servis selesai{' '}
-              {new Date(x.warranty.issuedAt).toLocaleDateString('id-ID')}
-            </p>
-            <div className="warranty-card-details">
-              <div>
-                <small>BERLAKU SAMPAI</small>
-                <b>
-                  {new Date(x.warranty.expiresAt).toLocaleDateString('id-ID', {
-                    day: 'numeric',
-                    month: 'long',
-                    year: 'numeric',
-                  })}
-                </b>
-              </div>
-              <div>
-                <small>DURASI SNAPSHOT</small>
-                <b>{x.warranty.daysSnapshot} hari</b>
-              </div>
-            </div>
-            <div className="warranty-terms">{x.warranty.termsSnapshot}</div>
-            <button
-              className="button button-cream"
-              onClick={async () => {
-                const description = prompt(
-                  'Jelaskan masalah yang ingin diklaim (minimal 10 karakter)'
-                );
-                if (!description) return;
-                try {
-                  await apiCall(`/services/${x._id}/warranty-claims`, {
-                    method: 'POST',
-                    body: { description },
-                  });
-                  alert('Klaim garansi dikirim untuk ditinjau.');
-                } catch (e) {
-                  alert(e.message);
-                }
-              }}
-            >
-              Ajukan klaim garansi <ArrowRight size={14} />
+    <form
+      className="stack quote"
+      onSubmit={async (e) => {
+        e.preventDefault();
+        const sent = await onSend({
+          ...form,
+          ...Object.fromEntries(['diagnosisFee', 'visitFee', 'pickupFee', 'warrantyDays'].map((key) => [key, Number(form[key])])),
+          items: items.map((i) => ({ ...i, amount: Number(i.amount) })),
+        });
+        if (sent) setItems([{ description: '', amount: '' }]);
+      }}
+    >
+      <h3>Buat penawaran biaya</h3>
+      {field('diagnosis', { label: 'Hasil pemeriksaan', type: 'textarea', minLength: 5, maxLength: 1200, required: true })}
+      {items.map((item, i) => (
+        <div className="item-row" key={i}>
+          <Field label="Komponen atau jasa" value={item.description} onChange={(v) => setItem(i, { description: v })} minLength={2} maxLength={180} required />
+          <Field label="Harga (Rp)" value={item.amount} onChange={(v) => setItem(i, { amount: v })} {...rupiah} required />
+          {items.length > 1 && (
+            <button type="button" className="icon-button" aria-label="Hapus baris" onClick={() => setItems(items.filter((_, n) => n !== i))}>
+              <Trash2 size={20} />
             </button>
-            {x.claims?.map((c) => (
-              <div className="claim-history" key={c._id}>
-                <span className={`status-pill status-${c.status}`}>{c.status}</span>
-                <span>{c.description}</span>
-              </div>
-            ))}
-          </article>
-        ))}
-        {!warranties.length && (
-          <Empty
-            icon={ShieldCheck}
-            title="Sertifikat akan muncul setelah servis selesai"
-            text="Ketentuan garansi dan masa berlaku dicatat sebagai snapshot saat Anda menyetujui penawaran."
-          />
-        )}
+          )}
+        </div>
+      ))}
+      {items.length < 20 && (
+        <button type="button" className="link" onClick={() => setItems([...items, { description: '', amount: '' }])}>
+          <Plus size={18} /> Tambah baris
+        </button>
+      )}
+      <div className="form-row">
+        {field('diagnosisFee', { label: 'Biaya diagnosis (Rp)', ...rupiah })}
+        {field('visitFee', { label: 'Biaya kunjungan (Rp)', ...rupiah })}
+        {field('pickupFee', { label: 'Biaya penjemputan (Rp)', ...rupiah })}
+        {field('warrantyDays', { label: 'Garansi (hari)', type: 'number', min: 0, max: 3650 })}
       </div>
+      {field('warrantyTerms', { label: 'Syarat garansi', maxLength: 1000 })}
+      <button className="btn btn-primary" disabled={busy}>
+        Kirim penawaran {money(total)}
+      </button>
+    </form>
+  );
+}
+
+export function Chat({ messages, userId, draft, onDraft, onSend }) {
+  return (
+    <div className="chat">
+      {messages.map((m) => (
+        <p key={m._id} className={String(m.userId) === userId ? 'mine' : ''}>
+          {m.text}
+          <small>{dateTime(m.createdAt)}</small>
+        </p>
+      ))}
+      {!messages.length && <Empty icon={MessageCircle} title="Belum ada pesan" text="Tulis pertanyaan atau kabar di bawah ini." />}
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (draft.trim()) onSend();
+        }}
+      >
+        <input aria-label="Tulis pesan" placeholder="Tulis pesan" value={draft} onChange={(e) => onDraft(e.target.value)} maxLength={2000} />
+        <button className="btn btn-primary" aria-label="Kirim pesan">
+          <Send size={20} />
+        </button>
+      </form>
+    </div>
+  );
+}
+
+export function WarrantyPage({ apiCall, notify }) {
+  // Garansi baru terbit setelah perangkat diserahkan.
+  const loadAll = useCallback(async () => {
+    const rows = (await apiCall('/services')).filter((s) => ['delivered', 'disputed'].includes(s.status));
+    const details = await Promise.all(rows.map((s) => apiCall(`/services/${s._id}`)));
+    return details.filter((x) => x.warranty);
+  }, [apiCall]);
+  const source = useLoad(loadAll);
+  return (
+    <div className="page">
+      <PageTitle title="Garansi" description="Garansi setiap servis, masa berlakunya, dan klaim yang pernah Anda kirim." />
+      <List
+        source={source}
+        empty={{ icon: ShieldCheck, title: 'Belum ada garansi', text: 'Garansi muncul di sini setelah perangkat diserahkan.' }}
+      >
+        {(x) => {
+          const active = new Date(x.warranty.expiresAt) > new Date();
+          return (
+            <article className="panel" key={x.request._id}>
+              <div className="panel-head">
+                <div>
+                  <h2>{deviceName(x.request)}</h2>
+                  <p>{x.request.category}</p>
+                </div>
+                <Pill status={active ? 'active' : 'inactive'}>{active ? 'Berlaku' : 'Berakhir'}</Pill>
+              </div>
+              <p>
+                <b>
+                  {active ? 'Berlaku sampai' : 'Berakhir'} {date(x.warranty.expiresAt)}
+                </b>
+                , {x.warranty.daysSnapshot} hari sejak {date(x.warranty.issuedAt)}.
+              </p>
+              <p>{x.warranty.termsSnapshot}</p>
+              {x.claims.map((c) => (
+                <p key={c._id}>
+                  <Pill status={c.status} /> {c.description}
+                  {c.decisionReason && ` Jawaban toko: ${c.decisionReason}`}
+                </p>
+              ))}
+              {active && (
+                <button
+                  className="btn"
+                  onClick={async () => (await claimWarranty(apiCall, notify, x.request._id)) && source.reload()}
+                >
+                  Klaim garansi <ArrowRight size={18} />
+                </button>
+              )}
+            </article>
+          );
+        }}
+      </List>
     </div>
   );
 }
