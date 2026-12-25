@@ -14,7 +14,8 @@ import {
   Toast,
   isAdminRole,
 } from './ui.jsx';
-import { Landing, StoreHome } from './pages/Home.jsx';
+import { StoreHome } from './pages/Home.jsx';
+import { Landing } from './pages/Landing.jsx';
 import { AuthModal } from './pages/Auth.jsx';
 import { InfoPage } from './pages/Info.jsx';
 import { ServicesPage, ServiceDetail, WarrantyPage } from './pages/Services.jsx';
@@ -73,6 +74,20 @@ function App() {
   const store = meta?.store || {};
   const demo = meta?.mode === 'demo';
   const landing = !user && !store.storeName && activePage === 'home';
+  const [section, setSection] = useState('');
+  useEffect(() => {
+    if (!landing) return;
+    // Bagian yang melintasi tengah layar menjadi menu yang disorot.
+    const watcher = new IntersectionObserver(
+      (entries) =>
+        entries.forEach(({ target, isIntersecting }) =>
+          setSection((old) => (isIntersecting ? target.id : old === target.id ? '' : old))
+        ),
+      { rootMargin: '-50% 0px -50% 0px' }
+    );
+    document.querySelectorAll('.landing section[id]').forEach((el) => watcher.observe(el));
+    return () => watcher.disconnect();
+  }, [landing, meta]);
   const cartCount = cart.reduce((sum, row) => sum + row.quantity, 0);
   const unread = notifications.filter((n) => !n.read).length;
   const notify = useCallback((message) => setToast(message), []);
@@ -251,6 +266,8 @@ function App() {
   const sections = [
     ['simulasi', 'Simulasi'],
     ['fitur', 'Fitur'],
+    ['cara-kerja', 'Cara kerja'],
+    ['paket', 'Paket'],
     ['tanya', 'Tanya jawab'],
   ];
   const subnav = user ? [['dashboard', 'Ringkasan'], ...roleNav(role)] : [];
@@ -262,6 +279,7 @@ function App() {
   const sectionButton = ([id, label]) => (
     <button
       key={id}
+      aria-current={section === id || undefined}
       onClick={() => {
         setModal(null);
         setTimeout(() => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth' }));
@@ -389,7 +407,7 @@ function App() {
       <a className="skip" href="#isi" onClick={(e) => { e.preventDefault(); document.getElementById('isi').focus(); }}>
         Langsung ke isi
       </a>
-      <header className="site-header">
+      <header className={`site-header ${landing ? 'landing-header' : ''}`}>
         <div className="wrap">
           <button className="brand-button" onClick={() => go('home')} aria-label="Ke beranda">
             <BrandLockup />
