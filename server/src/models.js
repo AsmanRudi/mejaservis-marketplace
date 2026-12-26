@@ -41,7 +41,8 @@ export const ServiceRequest = modelOf(
   { customerId: 1, createdAt: -1 },
   { technicianId: 1, status: 1 },
   { businessId: 1, createdAt: -1 },
-  { status: 1 }
+  { status: 1 },
+  { 'payment.at': 1 }
 );
 export const DiagnosisReport = modelOf('DiagnosisReport', { requestId: 1 });
 export const ServiceQuote = modelOf('ServiceQuote', { requestId: 1, revision: -1 });
@@ -139,6 +140,9 @@ returnRequestSchema.index({ orderId: 1, productId: 1, userId: 1 }, { unique: tru
 export const ReturnRequest =
   mongoose.models.ReturnRequest || model('ReturnRequest', returnRequestSchema);
 
+export const Part = modelOf('Part', { name: 1 });
+export const PartUse = modelOf('PartUse', { requestId: 1 });
+export const Expense = modelOf('Expense', { date: -1 });
 export const Config = modelOf('Config');
 // Hanya terisi di situs MejaServis: toko penyewa dan tagihan sewanya.
 export const Tenant = modelOf('Tenant', { keyHash: 1 }, { status: 1, nextStart: 1 });

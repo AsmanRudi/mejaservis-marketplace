@@ -1,5 +1,5 @@
 import { useContext, useEffect, useState } from 'react';
-import { Box, Plus, Search, UserRound, Wrench } from 'lucide-react';
+import { Box, Plus, Search, UserRound, Wallet, Wrench } from 'lucide-react';
 import { attempt, deviceTypes, displayEmail, money, roles } from '../lib.js';
 import { Empty, Field, List, PageTitle, Panel, Pill, Row, ServiceRow, Stats, StoreContext, ask, useLoad } from '../ui.jsx';
 import { PhotoField, categoriesFor } from './Services.jsx';
@@ -14,6 +14,7 @@ export function OwnerHome({ user, apiCall, services, orders, categories, onNavig
   const waiting = services.filter((s) => s.status === 'requested');
   const unpaid = rent?.invoices?.filter((i) => i.status === 'unpaid').length;
   const todo = [
+    [data?.lowParts, 'suku cadang hampir habis', 'parts'],
     [orders.filter((o) => o.paymentStatus === 'pending' && o.transferReportedAt).length, 'transfer pembeli perlu diperiksa', 'payments'],
     [data?.openWarrantyClaims, 'klaim garansi baru', 'claims'],
     [data?.openDisputes, 'masalah dilaporkan pelanggan', 'disputes'],
@@ -35,6 +36,9 @@ export function OwnerHome({ user, apiCall, services, orders, categories, onNavig
         </button>
         <button className="btn btn-large" onClick={() => onNavigate('products')}>
           <Box size={20} /> Barang jualan
+        </button>
+        <button className="btn btn-large" onClick={() => onNavigate('cash')}>
+          <Wallet size={20} /> Kas
         </button>
         {owner && (
           <button className="btn btn-large" onClick={() => onNavigate('staff')}>
@@ -62,7 +66,7 @@ export function OwnerHome({ user, apiCall, services, orders, categories, onNavig
         <Panel title="Perlu ditangani">
           {unpaid > 0 && <Row title={`${unpaid} tagihan sewa belum dibayar`} onClick={() => onNavigate('rent')} />}
           {todo.map(([total, label, tab]) => (
-            <Row key={tab} title={`${total} ${label}`} onClick={() => onNavigate('admin', tab)} />
+            <Row key={tab} title={`${total} ${label}`} onClick={() => (tab === 'parts' ? onNavigate('parts') : onNavigate('admin', tab))} />
           ))}
         </Panel>
       )}

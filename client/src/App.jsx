@@ -33,6 +33,8 @@ const loadStorePages = () => import('./pages/Store.jsx');
 const IntakePage = pick(loadStorePages, 'IntakePage');
 const TicketsPage = pick(loadStorePages, 'TicketsPage');
 const StaffPage = pick(loadStorePages, 'StaffPage');
+const CashPage = pick(() => import('./pages/Finance.jsx'), 'CashPage');
+const PartsPage = pick(() => import('./pages/Finance.jsx'), 'PartsPage');
 const SignupForm = pick(() => import('./pages/Platform.jsx'), 'SignupForm');
 const RentPage = pick(() => import('./pages/Platform.jsx'), 'RentPage');
 const AdminPage = pick(() => import('./pages/Admin.jsx'), 'AdminPage');
@@ -49,6 +51,8 @@ const gates = {
   intake: ['Terima servis', 'Masuk sebagai pemilik atau karyawan toko.'],
   tickets: ['Daftar servis', 'Masuk sebagai pemilik atau karyawan toko.'],
   staff: ['Karyawan', 'Masuk sebagai pemilik toko.'],
+  cash: ['Kas dan laporan', 'Masuk sebagai pemilik atau admin toko.'],
+  parts: ['Suku cadang', 'Masuk sebagai pemilik atau admin toko.'],
   rent: ['Tagihan sewa', 'Masuk sebagai pemilik toko.'],
 };
 const roleNav = (role, { platform, rentStatus } = {}) =>
@@ -68,6 +72,8 @@ const roleNav = (role, { platform, rentStatus } = {}) =>
               ['tickets', 'Daftar servis'],
               ['products', 'Barang'],
               ['orders', 'Pesanan'],
+              ['parts', 'Suku cadang'],
+              ['cash', 'Kas'],
               ['staff', 'Karyawan'],
               ['admin', 'Kelola toko'],
               ...(rentStatus && role === 'super_admin' ? [['rent', 'Tagihan sewa']] : []),
@@ -449,6 +455,8 @@ function App() {
       ) : (
         staffOnly
       ),
+    cash: () => (isAdminRole(role) ? <CashPage {...shared} onService={openService} /> : staffOnly),
+    parts: () => (isAdminRole(role) ? <PartsPage {...shared} /> : staffOnly),
     staff: () => (isAdminRole(role) ? <StaffPage {...shared} /> : staffOnly),
     rent: () => (role === 'super_admin' ? <RentPage {...shared} /> : staffOnly),
     warranty: () => <WarrantyPage {...shared} />,

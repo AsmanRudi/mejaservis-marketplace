@@ -351,11 +351,15 @@ export const isAdminRole = (role) => role === 'admin' || role === 'super_admin';
 
 export function useLoad(apiCall, path) {
   const [state, setState] = useState({});
+  const latest = useRef(0);
   const reload = useCallback(async () => {
+    // Jawaban lama yang datang terlambat tidak menimpa pilihan terbaru.
+    const call = ++latest.current;
     try {
-      setState({ data: await apiCall(path) });
+      const data = await apiCall(path);
+      if (call === latest.current) setState({ data });
     } catch (error) {
-      setState((old) => ({ ...old, error: error.message }));
+      if (call === latest.current) setState((old) => ({ ...old, error: error.message }));
     }
   }, [apiCall, path]);
   useEffect(() => {

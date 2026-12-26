@@ -15,6 +15,7 @@ import {
 } from '../lib.js';
 import { Empty, Field, List, Loading, PageTitle, Panel, Pill, ServiceRow, StoreContext, ask, deviceName, isAdminRole, useLoad } from '../ui.jsx';
 import { Receipt } from './Receipt.jsx';
+import { ServiceParts } from './Finance.jsx';
 
 const methodHelp = {
   walk_in: 'Bawa perangkat ke toko',
@@ -551,6 +552,9 @@ export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
                 </div>
               )}
             </dl>
+            {works && ['approved', 'in_progress', 'quality_check', 'completed', 'delivered'].includes(s.status) && (
+              <ServiceParts service={s} apiCall={apiCall} notify={notify} manager={admin} />
+            )}
             {data.claims.map((c) => (
               <div className="note" key={c._id}>
                 <h3>Klaim garansi</h3>

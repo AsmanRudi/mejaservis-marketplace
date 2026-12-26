@@ -29,29 +29,40 @@ const groups = {
     audit: ['Jejak perubahan', Audit],
   },
 };
+// Jarang dipakai toko kecil: disembunyikan sampai diminta, tidak dihapus.
+const rare = ['payouts', 'roles', 'disputes', 'sellers', 'notifications', 'audit'];
 const sections = Object.assign({}, ...Object.values(groups));
 
 export function AdminPage(props) {
   const [tab, setTab] = useState(props.initialTab);
+  const [all, setAll] = useState(rare.includes(props.initialTab));
+  const shown = ([id]) => all || !rare.includes(id);
   const View = sections[tab][1];
+  const toggle = (
+    <button className="link" onClick={() => (setAll(!all), all && rare.includes(tab) && setTab('store'))}>
+      {all ? 'Sembunyikan yang jarang dipakai' : 'Tampilkan semua bagian'}
+    </button>
+  );
   return (
     <div className="page">
       <PageTitle title="Kelola toko" />
       <div className="admin">
         <div className="admin-select">
-          <Field label="Bagian" value={tab} onChange={setTab} options={Object.fromEntries(Object.entries(sections).map(([id, [label]]) => [id, label]))} />
+          <Field label="Bagian" value={tab} onChange={setTab} options={Object.fromEntries(Object.entries(sections).filter(shown).map(([id, [label]]) => [id, label]))} />
+          {toggle}
         </div>
         <nav className="admin-nav" aria-label="Bagian pengelolaan">
           {Object.entries(groups).map(([name, items]) => (
             <div key={name}>
               <h2>{name}</h2>
-              {Object.entries(items).map(([id, [label]]) => (
+              {Object.entries(items).filter(shown).map(([id, [label]]) => (
                 <button key={id} aria-current={tab === id ? 'page' : undefined} onClick={() => setTab(id)}>
                   {label}
                 </button>
               ))}
             </div>
           ))}
+          {toggle}
         </nav>
         <div className="admin-content">
           <View {...props} />
@@ -644,6 +655,8 @@ function WhatsAppLog(props) {
 
 const auditLabels = {
   Account: 'Akun',
+  Expense: 'Pengeluaran',
+  Part: 'Suku cadang',
   Config: 'Pengaturan',
   BusinessProfile: 'Organisasi bisnis',
   Dispute: 'Sengketa',

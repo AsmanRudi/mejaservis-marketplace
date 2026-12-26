@@ -23,6 +23,7 @@ const {
   ServiceReview,
   ReturnRequest,
   PasswordResetToken,
+  Part,
   Config,
 } = db;
 import {
@@ -266,7 +267,7 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
     }
   );
   app.get('/api/admin/overview', requireAuth, allow('admin', 'super_admin'), async (_req, res) => {
-    const [users, requests, orders, applications, disputes, products, claims, revenue, settings, serviceRevenue] =
+    const [users, requests, orders, applications, disputes, products, claims, revenue, settings, serviceRevenue, lowParts] =
       await Promise.all([
         Account.countDocuments(),
         ServiceRequest.countDocuments(),
@@ -289,6 +290,7 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
           { $match: { 'payment.amount': { $gt: 0 } } },
           { $group: { _id: null, total: { $sum: '$payment.amount' } } },
         ]),
+        Part.countDocuments({ active: true, $expr: { $lte: ['$stock', '$minStock'] } }),
       ]);
     res.json({
       users,
@@ -298,6 +300,7 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
       openDisputes: disputes,
       activeProducts: products,
       openWarrantyClaims: claims,
+      lowParts,
       orderRevenue: revenue[0]?.total || 0,
       serviceRevenue: serviceRevenue[0]?.total || 0,
       settings: {

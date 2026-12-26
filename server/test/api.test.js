@@ -754,3 +754,58 @@ test('sewa: daftar, aktifkan, tagih, bayar, dan hentikan toko', { skip }, async 
     delete process.env.RENT_KEY;
   }
 });
+
+test('suku cadang dan kas: stok terpotong, modal tersembunyi, untung terhitung', { skip }, async () => {
+  const api = (path, method, body, as = 'root') => call(path, { as, method, body });
+  assert.equal((await api('/admin/cash', 'GET', undefined, 'tech2')).status, 403);
+  assert.equal((await api('/admin/cash?month[$gt]=', 'GET')).status, 400);
+  assert.equal((await api('/parts', 'GET', undefined, 'customer')).status, 403);
+  const before = (await api('/admin/cash', 'GET')).body.totals;
+  const part = { name: 'LCD Oppo A17', stock: 1, cost: 100000, minStock: 1 };
+  assert.equal((await api('/parts', 'POST', part, 'tech2')).status, 403);
+  const { _id: partId } = (await api('/parts', 'POST', part)).body;
+  assert.ok((await api('/admin/overview', 'GET')).body.lowParts >= 1);
+  const restocked = await api(`/parts/${partId}/restock`, 'POST', { quantity: 1, unitCost: 200000, method: 'cash' });
+  assert.deepEqual([restocked.body.stock, restocked.body.cost], [2, 150000]);
+
+  const made = await api('/services/walk-in', 'POST', {
+    customerName: 'Pak Deri',
+    customerPhone: '081200002222',
+    device: { brand: 'Oppo', model: 'A17', type: 'Phone' },
+    category: 'Ganti layar',
+    complaint: 'Layar retak',
+    technicianId: ids.tech2,
+  });
+  const at = `/services/${made.body._id}`;
+  const use = (quantity, as = 'tech2') => api(`${at}/parts`, 'POST', { partId, quantity }, as);
+  assert.equal((await use(1)).status, 409);
+  const quote = await api(`${at}/quotes`, 'POST', { diagnosis: 'Panel rusak', items: [{ description: 'Panel', amount: 400000 }] });
+  await api(`${at}/quotes/${quote.body._id}/decision`, 'POST', { decision: 'approve' });
+  assert.equal((await use(1, 'tech')).status, 404);
+  assert.equal((await use(1, 'customer')).status, 403);
+  // Dua teknisi menekan bersamaan: stok dua hanya cukup untuk satu permintaan dua buah.
+  const race = await Promise.all([use(2), use(2)]);
+  assert.deepEqual(race.map((r) => r.status).sort(), [201, 409]);
+  const list = await api(`${at}/parts`, 'GET', undefined, 'tech2');
+  assert.equal(list.body[0].cost, undefined);
+  assert.equal((await api('/parts', 'GET', undefined, 'tech2')).body.some((p) => 'cost' in p), false);
+  assert.equal((await api(`${at}/parts/${list.body[0]._id}`, 'DELETE', undefined, 'tech2')).status, 204);
+  assert.equal((await api(`${at}/parts/${list.body[0]._id}`, 'DELETE', undefined, 'tech2')).status, 404);
+  assert.equal((await use(1)).status, 201);
+  assert.equal((await api('/parts', 'GET')).body.find((p) => p._id === partId).stock, 1);
+
+  await api(`${at}/status`, 'PATCH', { status: 'in_progress' });
+  assert.equal((await api(`${at}/payment`, 'POST', { method: 'transfer', amount: 400000 })).status, 201);
+  const expense = { date: '2020-02-30', category: 'utilities', amount: 50000, method: 'cash' };
+  assert.equal((await api('/admin/expenses', 'POST', expense)).status, 400);
+  const date = new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
+  const spent = await api('/admin/expenses', 'POST', { ...expense, date });
+  assert.equal(spent.status, 201);
+  const report = (await api('/admin/cash', 'GET')).body;
+  const row = report.services.find((s) => s._id === made.body._id);
+  assert.deepEqual([row.amount, row.cost, row.profit], [400000, 150000, 250000]);
+  assert.equal(report.totals.bankIn - before.bankIn, 400000);
+  assert.equal(report.totals.cashOut - before.cashOut, 250000);
+  assert.equal((await api(`/admin/expenses/${spent.body._id}`, 'DELETE')).status, 204);
+  assert.equal((await api('/admin/cash', 'GET')).body.totals.cashOut - before.cashOut, 200000);
+});

@@ -13,6 +13,7 @@ import { registerMarketplaceRoutes } from './domain/marketplace.js';
 import { registerBusinessRoutes } from './domain/business.js';
 import { registerAdminRoutes } from './domain/admin.js';
 import { registerAssistantRoutes } from './domain/assistant.js';
+import { registerFinanceRoutes } from './domain/finance.js';
 import { registerRentRoutes } from './domain/rent.js';
 import { registerWhatsAppRoutes } from './domain/whatsapp.js';
 export {
@@ -219,6 +220,7 @@ export function registerRoutes(app, dependencies) {
   registerWhatsAppRoutes(app);
   registerAuthRoutes(app, dependencies);
   registerServiceRoutes(app, dependencies);
+  registerFinanceRoutes(app, dependencies);
   registerMarketplaceRoutes(app, dependencies);
   registerBusinessRoutes(app, dependencies);
   registerAdminRoutes(app, dependencies);
