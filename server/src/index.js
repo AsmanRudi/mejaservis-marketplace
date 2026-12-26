@@ -161,11 +161,11 @@ const clientDist =
   process.env.CLIENT_DIST || (isVercel && fileURLToPath(new URL('../public', import.meta.url)));
 if (clientDist) {
   const dist = path.resolve(clientDist);
-  app.get(['/', '/index.html'], async (_req, res, next) => {
+  app.get(['/', '/index.html'], async (_req, res) => {
     // Database putus: kirim halaman bawaan agar pengunjung tetap melihat pesan gangguan.
-    if (mongoose.connection.readyState !== 1) return next();
     const html = await readFile(path.join(dist, 'index.html'), 'utf8');
-    res.set('Cache-Control', 'no-cache').type('html').send(storePage(html, await publicStore()));
+    const page = mongoose.connection.readyState === 1 ? storePage(html, await publicStore()) : html;
+    res.set('Cache-Control', 'no-cache').type('html').send(page);
   });
   app.use(express.static(dist));
 }
