@@ -15,7 +15,7 @@
   background: var(--accent);
   color: #fff;
   text-align: left;
-  box-shadow: 0 12px 32px #b63d2d38;
+  box-shadow: 0 12px 32px #0a7a4f38;
   cursor: pointer;
   transition:
     transform 0.2s,
@@ -23,7 +23,7 @@
 }
 .assistant-launcher:hover {
   transform: translateY(-2px);
-  box-shadow: 0 16px 34px #b63d2d50;
+  box-shadow: 0 16px 34px #0a7a4f50;
 }
 .assistant-launch-icon {
   width: 34px;
@@ -42,10 +42,10 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  border: 1px solid #eadfd9;
+  border: 1px solid #dce7e2;
   border-radius: 22px;
-  background: #fffdfa;
-  box-shadow: 0 24px 70px #38251f2b;
+  background: #fbfefd;
+  box-shadow: 0 24px 70px #24332c2b;
   animation: assistant-enter 0.18s ease-out;
 }
 @keyframes assistant-enter {
@@ -63,8 +63,8 @@
   align-items: center;
   gap: 11px;
   padding: 16px 16px 14px;
-  background: #fff6f1;
-  border-bottom: 1px solid #f1e7e2;
+  background: #f4fcf8;
+  border-bottom: 1px solid #e5eeea;
 }
 .assistant-avatar {
   width: 40px;
@@ -85,7 +85,7 @@
 .assistant-heading > b {
   font-size: 1rem;
   font-weight: 750;
-  color: #2e2927;
+  color: #282d2b;
 }
 .assistant-heading > small {
   display: flex;
@@ -113,7 +113,7 @@
   cursor: pointer;
 }
 .assistant-close:hover {
-  background: #f2e7e1;
+  background: #e4efea;
 }
 .assistant-intro {
   display: flex;
@@ -121,7 +121,7 @@
   align-items: center;
   padding: 11px 15px;
   color: var(--muted);
-  background: #fffdfa;
+  background: #fbfefd;
   font-size: 1rem;
   line-height: 1.45;
 }
@@ -132,15 +132,15 @@
   height: 24px;
   flex: none;
   border-radius: 8px;
-  background: #fff0e9;
-  color: #e35d43;
+  background: #edfbf4;
+  color: var(--accent);
 }
 .assistant-messages {
   flex: 1;
   overflow: auto;
   padding: 10px 14px 16px;
   scrollbar-width: thin;
-  scrollbar-color: #e6d7d0 transparent;
+  scrollbar-color: #d4e2db transparent;
 }
 .assistant-message {
   display: flex;
@@ -158,8 +158,8 @@
   display: grid;
   place-items: center;
   border-radius: 9px;
-  background: #fff0e9;
-  color: #e2573d;
+  background: #edfbf4;
+  color: var(--accent);
   font-size: 1rem;
   font-weight: 700;
 }
@@ -173,8 +173,8 @@
   margin: 0;
   padding: 10px 12px;
   border-radius: 14px 14px 14px 4px;
-  background: #f5f1ed;
-  color: #403a37;
+  background: #eff3f1;
+  color: #393e3c;
   font-size: 1rem;
   line-height: 1.55;
   white-space: pre-wrap;
@@ -195,17 +195,17 @@
   justify-content: space-between;
   gap: 12px;
   padding: 9px 11px;
-  border: 1px solid #efe2dc;
+  border: 1px solid #e0ebe6;
   border-radius: 11px;
   background: white;
-  color: #554a46;
+  color: #49524e;
   text-align: left;
   font-size: 1rem;
   cursor: pointer;
 }
 .assistant-quick-prompts button:hover {
-  border-color: #e98a75;
-  background: #fff8f5;
+  border-color: #0a7a4f;
+  background: #f7fdfa;
 }
 .assistant-service-cta {
   display: flex;
@@ -231,13 +231,13 @@
   gap: 8px;
   margin: 0 13px;
   padding: 7px 7px 7px 12px;
-  border: 1px solid #e9dfda;
+  border: 1px solid #dde6e2;
   border-radius: 13px;
   background: #fff;
 }
 .assistant-compose:focus-within {
-  border-color: #e88c78;
-  box-shadow: 0 0 0 3px #ed5b4014;
+  border-color: #0a7a4f;
+  box-shadow: 0 0 0 3px #0a7a4f14;
 }
 .assistant-compose input {
   width: 100%;
@@ -245,7 +245,7 @@
   border: 0;
   outline: 0;
   background: transparent;
-  color: #342e2b;
+  color: #2d3230;
   font: inherit;
   font-size: 1rem;
 }
@@ -265,8 +265,8 @@
   cursor: pointer;
 }
 .assistant-compose button:disabled {
-  background: #e5dbd6;
-  color: #9c8e88;
+  background: #d9e2de;
+  color: #8c9892;
   cursor: not-allowed;
 }
 .assistant-privacy {
@@ -288,7 +288,7 @@
   width: 4px;
   height: 4px;
   border-radius: 50%;
-  background: #cf7664;
+  background: #0a7a4f;
   animation: assistant-dot 0.9s infinite alternate;
 }
 .assistant-typing i:nth-child(2) {
@@ -314,13 +314,13 @@
   padding: 0;
   border: 0;
   background: none;
-  color: #dc563d;
+  color: var(--accent);
   text-align: left;
   font: inherit;
   cursor: pointer;
 }
 .footer-contact button:hover {
-  color: #a93625;
+  color: var(--accent-dark);
 }
 @media (max-width: 600px) {
   .assistant-widget {
@@ -351,7 +351,7 @@
     height: min(82dvh, 680px);
     border-radius: 22px 22px 0 0;
     border-bottom: 0;
-    box-shadow: 0 -16px 50px #38251f2b;
+    box-shadow: 0 -16px 50px #24332c2b;
   }
   .assistant-privacy {
     padding-bottom: max(11px, env(safe-area-inset-bottom));

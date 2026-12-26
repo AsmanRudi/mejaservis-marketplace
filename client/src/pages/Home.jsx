@@ -16,11 +16,11 @@ export function StoreHome({ products, categories, technicians, onStart, onShop, 
             Perbaikan baru dimulai setelah Anda setuju.
           </p>
           <div className="actions">
-            <button className="btn btn-ink btn-large" onClick={onStart}>
+            <button className="btn btn-gold btn-large" onClick={onStart}>
               Buat permintaan servis <ArrowRight size={20} />
             </button>
             {store.contactPhone && (
-              <a className="btn btn-large btn-on-coral" href={waLink(store.contactPhone)}>
+              <a className="btn btn-large btn-on-dark" href={waLink(store.contactPhone)}>
                 <MessageCircle size={20} /> Tanya lewat WhatsApp
               </a>
             )}

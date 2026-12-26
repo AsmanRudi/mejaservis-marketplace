@@ -90,7 +90,7 @@ function HeroScene() {
       <div className="laptop">
         <div className="laptop-screen">
           <div className="laptop-top">
-            <img src="/mejaservis-mark-hijau.svg" alt="" />
+            <img src="/mejaservis-mark.svg" alt="" />
             <b>Tugas hari ini</b>
             <span>3 perangkat</span>
           </div>
@@ -268,7 +268,7 @@ export function Landing({ onDemo }) {
             </ul>
           </div>
           <div className="cure">
-            <img src="/mejaservis-mark-hijau.svg" alt="" />
+            <img src="/mejaservis-mark.svg" alt="" />
             <h3>Satu tiket untuk setiap perangkat</h3>
             <p>Pemilik toko, teknisi, dan pelanggan membuka catatan yang sama.</p>
             <ul>
@@ -430,7 +430,7 @@ export function Landing({ onDemo }) {
 
       <section className="l-close">
         <div className="wrap">
-          <img src="/mejaservis-mark-hijau.svg" alt="" />
+          <img src="/mejaservis-mark.svg" alt="" />
           <h2>Coba dengan satu HP yang masuk hari ini</h2>
           <p>Buka contoh toko sebagai admin, teknisi, atau pelanggan.</p>
           <div className="actions">

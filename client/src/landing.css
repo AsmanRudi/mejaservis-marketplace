@@ -1,30 +1,8 @@
 /* Halaman promosi untuk pemilik toko. Hanya tampil sebelum nama toko diisi.
    Warna 60/30/10: 60% putih dan hijau pucat, 30% hijau tua, 10% kuning emas untuk tombol utama dan penekanan. */
 body:has(.landing) {
-  --coral: #13935f;
-  --accent: #0a7a4f;
-  --accent-dark: #075c3b;
-  --tint: #dcf9ea;
-  --ink: #14211a;
-  --muted: #55625b;
-  --line: #e2e8e4;
-  --control: #7d8d84;
-  --surface: #f5faf7;
   --glow: #4fe0a0;
-  --night: #0a2a1e;
-  --gold: #f5c22b;
-  --gold-ink: #2a1c02;
-  --night-text: #cfd9d4;
   --lift: 0 24px 60px -18px rgb(10 122 79 / 28%);
-  color: var(--ink);
-  font-family: Inter, system-ui, sans-serif;
-  accent-color: var(--accent);
-}
-body:has(.landing) :is(h1, h2, h3, .brand) {
-  font-family: Inter, system-ui, sans-serif;
-}
-body:has(.landing) .brand img {
-  content: url('/mejaservis-mark-hijau.svg');
 }
 .landing i,
 .landing em {
