@@ -224,10 +224,10 @@ function App() {
   }, [store.logoVersion, store.storeName]);
   useEffect(() => {
     if (!userId) return;
-    // Bila API satu alamat dengan web, Socket.IO juga ada di alamat itu.
+    // Socket.IO ada di alamat yang sama dengan web, kecuali di Vercel yang tidak menjalankannya.
     const realtimeUrl =
       import.meta.env.VITE_REALTIME_URL ||
-      (import.meta.env.DEV ? API.replace(/\/api$/, '') : API === '/api' ? window.location.origin : '');
+      (import.meta.env.DEV ? API.replace(/\/api$/, '') : __SOCKET__ ? window.location.origin : '');
     const socket = realtimeUrl && io(realtimeUrl, { withCredentials: true });
     let retry;
     if (socket) {

@@ -19,3 +19,4 @@ output/
 docs/
 # Hasil sementara render video dan Chrome
 tmp/
+server/public/

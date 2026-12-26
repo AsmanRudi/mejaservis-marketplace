@@ -1,6 +1,7 @@
-export const API = (
-  import.meta.env.VITE_API_URL || (import.meta.env.DEV ? 'http://localhost:4000/api' : '/api')
-).replace(/\/+$/, '');
+// Di produksi web dan API harus satu alamat, karena cookie sesi tidak dikirim antar situs.
+export const API = import.meta.env.DEV
+  ? (import.meta.env.VITE_API_URL || 'http://localhost:4000/api').replace(/\/+$/, '')
+  : '/api';
 export const money = (value) =>
   new Intl.NumberFormat('id-ID', {
     style: 'currency',

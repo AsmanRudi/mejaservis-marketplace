@@ -104,6 +104,8 @@ async function ensureDatabase() {
     databaseInitialization = mongoose
       .connect(process.env.MONGO_URI)
       .then(seedBase)
+      // Di Vercel tidak ada proses yang terus hidup, jadi tagihan sewa diperiksa tiap server bangun.
+      .then(startRentJobs)
       .catch((error) => {
         databaseInitialization = null;
         throw error;
