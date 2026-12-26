@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import {
-  ArrowRight, BarChart3, Check, CircleCheck, CircleX, ClipboardPlus, ListChecks, Minus, Pointer, Plus,
-  ReceiptText, RotateCcw, ShieldCheck, X,
+  ArrowRight, BarChart3, CalendarDays, Check, CircleCheck, ClipboardPlus, ListChecks, LockKeyhole, MessageSquare, Minus, Pointer, Plus,
+  ReceiptText, RotateCcw, ShieldCheck, ShoppingCart, X,
 } from 'lucide-react';
 import { date, money } from '../lib.js';
 
@@ -71,6 +71,8 @@ const menu = [
   },
 ];
 
+const more = [[MessageSquare, 'Pesan di tiket'], [CalendarDays, 'Jadwal teknisi'], [ShoppingCart, 'Toko online'], [LockKeyhole, 'Hak akses karyawan']];
+
 export function Simulation({ action }) {
   const [tab, setTab] = useState('terima');
   const [touched, setTouched] = useState(false);
@@ -79,6 +81,26 @@ export function Simulation({ action }) {
   const open = (id) => {
     setTab(id);
     setTouched(true);
+  };
+  const reset = () => {
+    setS(start);
+    open('terima');
+  };
+  const button = (id) => {
+    const { label, icon: Icon } = menu.find((m) => m.id === id);
+    return (
+      <button
+        key={id}
+        className={!touched && id === 'biaya' ? 'sim-nudge' : undefined}
+        aria-pressed={tab === id}
+        onClick={() => open(id)}
+      >
+        <i>
+          <Icon size={28} />
+        </i>
+        <span>{label}</span>
+      </button>
+    );
   };
   const [problem, device, complaint] = cases[s.kind];
   const current = menu.find((m) => m.id === tab);
@@ -209,13 +231,7 @@ export function Simulation({ action }) {
                 Toko membalas dari tiket servis yang sama.
               </span>
             </div>
-            <button
-              className="btn btn-full"
-              onClick={() => {
-                setS(start);
-                open('terima');
-              }}
-            >
+            <button className="btn btn-full" onClick={reset}>
               <RotateCcw size={18} /> Ulangi simulasi
             </button>
           </>
@@ -269,38 +285,39 @@ export function Simulation({ action }) {
         <p className="sim-hint">
           <Pointer size={18} /> Tekan salah satu menu
         </p>
-        <div className="sim-menu" role="group" aria-label="Menu simulasi">
-          {menu.map(({ id, label, icon: Icon }) => (
-            <button
-              key={id}
-              className={`${id === 'terima' ? 'sim-main' : ''} ${!touched && id === 'biaya' ? 'sim-nudge' : ''}`}
-              aria-pressed={tab === id}
-              onClick={() => open(id)}
-            >
-              <i>
-                <Icon size={24} />
-              </i>
-              {label}
+        <div className="sim-top" role="group" aria-label="Menu simulasi, urut dari perangkat masuk sampai garansi">
+          {['terima', 'biaya', 'pantau', 'laporan', 'garansi'].map(button)}
+        </div>
+        <div className="sim-more">
+          <p>Fitur lain di dalam aplikasi:</p>
+          {more.map(([Icon, label]) => (
+            <button key={label} onClick={() => document.getElementById('fitur').scrollIntoView({ behavior: 'smooth' })}>
+              <i aria-hidden="true"><Icon /></i> {label}
             </button>
           ))}
+          <button className="sim-reset" onClick={reset}>
+            <RotateCcw size={17} /> Ulangi dari awal
+          </button>
         </div>
       </div>
       <div className="sim-panel" key={tab}>
         <div className="sim-text">
+          <span className="l-tag">{current.label}</span>
           <h3>{current.title}</h3>
           <p>{current.text}</p>
           <p className="sim-before">
-            <CircleX size={22} />
+            <i aria-hidden="true"><X size={20} /></i>
             <span>
               <b>Dengan nota.</b> {current.before}
             </span>
           </p>
           <p className="sim-after">
-            <CircleCheck size={22} />
+            <i aria-hidden="true"><Check size={20} /></i>
             <span>
               <b>Dengan MejaServis.</b> {current.after}
             </span>
           </p>
+          <b>Yang didapat toko:</b>
           <ul className="ticks">
             {current.points.map((point) => (
               <li key={point}>
@@ -308,12 +325,12 @@ export function Simulation({ action }) {
               </li>
             ))}
           </ul>
-          {action}
+          <div className="sim-action">{action}</div>
         </div>
         <div className="sim-side">
           <div className="phone">
             <div className="phone-bar">
-              <b>{current.label}</b>
+              <b className="l-tag">{current.label}</b>
               <span>Simulasi</span>
             </div>
             <div className="phone-body" aria-live="polite">

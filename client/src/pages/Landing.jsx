@@ -1,26 +1,27 @@
 import { useContext } from 'react';
 import {
-  ArrowRight, BarChart3, CalendarDays, Check, CircleCheck, CircleX, ClipboardList, ClipboardPlus, Database,
-  FileQuestion, HandCoins, Landmark, ListChecks, MessageCircle, MessagesSquare, PhoneCall, Plus, ReceiptText,
-  ShieldCheck, ShoppingBag, Smartphone, Store, TicketX, UserCog, Wrench,
+  AppWindow, ArrowRight, BarChart3, BatteryCharging, Building2, CalendarDays, CalendarX, Camera, Check, CircleCheck, CircleDollarSign, CircleHelp, ClipboardList, ClipboardPlus, Database, FileX, Globe, Headphones, KeyRound, Landmark, Laptop, LayoutGrid, LockKeyhole, MessageCircle, MessageSquare, Package, Palette, PhoneCall, Plus, Pointer, ReceiptText, Route, Scale, ShieldCheck, ShoppingBag, ShoppingCart, Smartphone, Store, Tablet, TriangleAlert, User, UserCog, Users, Wrench, X,
 } from 'lucide-react';
 import { money, waLink } from '../lib.js';
 import { StoreContext } from '../ui.jsx';
 import { Simulation } from './Simulation.jsx';
 import '../landing.css';
 
-const trades = ['Servis HP', 'Servis laptop', 'Servis tablet', 'Ganti layar', 'Ganti baterai', 'Jual aksesori', 'Jual HP bekas', 'Perangkat kantor'];
+const trades = [
+  [Smartphone, 'Servis HP'], [Laptop, 'Servis laptop'], [Tablet, 'Servis tablet'], [AppWindow, 'Ganti layar'],
+  [BatteryCharging, 'Ganti baterai'], [Headphones, 'Jual aksesori'], [ShoppingBag, 'Jual HP bekas'], [Building2, 'Perangkat kantor'],
+];
 const facts = [
-  [Smartphone, 'Cukup browser', 'Dibuka di HP, tablet, atau laptop.'],
-  [Database, 'Database sendiri', 'Data toko Anda terpisah dari toko lain.'],
-  [Landmark, 'Rekening Anda', 'Pelanggan membayar langsung ke toko.'],
-  [Store, 'Nama toko Anda', 'Pelanggan melihat nama dan logo toko Anda.'],
+  [Globe, 'Browser', 'Dibuka di HP, tablet, atau laptop'],
+  [Database, '1 database', 'Khusus toko Anda, terpisah dari toko lain'],
+  [Landmark, 'Rekening toko', 'Pelanggan membayar langsung ke Anda'],
+  [Store, 'Nama sendiri', 'Pelanggan melihat nama dan logo toko Anda'],
 ];
 const problems = [
-  [FileQuestion, 'Nota hilang atau tidak terbaca', 'HP sudah selesai, tetapi catatan pemilik dan keluhannya tidak ketemu.'],
-  [HandCoins, 'Biaya diperdebatkan saat pengambilan', 'Angka di telepon dan angka di kasir berbeda, tanpa bukti siapa yang setuju.'],
+  [FileX, 'Nota hilang atau tidak terbaca', 'HP sudah selesai, tetapi catatan pemilik dan keluhannya tidak ketemu.'],
+  [CircleDollarSign, 'Biaya diperdebatkan saat pengambilan', 'Angka di telepon dan angka di kasir berbeda, tanpa bukti siapa yang setuju.'],
   [PhoneCall, 'Pelanggan menelepon setiap hari', 'Teknisi meletakkan obeng untuk menjawab apakah HP-nya sudah jadi.'],
-  [TicketX, 'Garansi tanpa tanggal', 'Pelanggan datang lagi, dan toko tidak tahu kapan servis terakhirnya.'],
+  [CalendarX, 'Garansi tanpa tanggal', 'Pelanggan datang lagi, dan toko tidak tahu kapan servis terakhirnya.'],
 ];
 const answers = [
   ['Tiket bernomor', 'berisi merek, keluhan, dan foto kondisi perangkat.'],
@@ -29,15 +30,25 @@ const answers = [
   ['Garansi digital', 'dengan tanggal berakhir dan syarat klaim.'],
 ];
 const features = [
-  [ClipboardList, 'Tiket servis dan foto', 'Merek, tipe, keluhan, dan foto tersimpan di satu tiket. Pelanggan bisa membuatnya dari rumah.'],
+  [Camera, 'Tiket servis dan foto', 'Merek, tipe, keluhan, dan foto tersimpan di satu tiket. Pelanggan bisa membuatnya dari rumah.'],
   [ReceiptText, 'Penawaran biaya', 'Kirim rincian komponen dan ongkos kerja. Pelanggan menyetujui, menolak, atau menunggu revisi.'],
-  [ListChecks, 'Tahap perbaikan', 'Tiket bergerak dari permintaan baru, diagnosis, perbaikan, sampai sudah diserahkan.'],
-  [MessagesSquare, 'Pesan di dalam tiket', 'Tanya jawab dengan pelanggan menempel pada perangkatnya. Teknisi pengganti bisa membaca dari awal.'],
+  [Wrench, 'Tahap perbaikan', 'Tiket bergerak dari permintaan baru, diagnosis, perbaikan, sampai sudah diserahkan.'],
+  [MessageSquare, 'Pesan di dalam tiket', 'Tanya jawab dengan pelanggan menempel pada perangkatnya. Teknisi pengganti bisa membaca dari awal.'],
   [ShieldCheck, 'Garansi dan klaim', 'Garansi terbit saat perangkat diserahkan. Klaim masuk beserta alasannya, lalu toko memutuskan.'],
-  [ShoppingBag, 'Toko online', 'Jual HP bekas dan aksesori dengan foto, stok, ongkir, dan pembayaran transfer.'],
+  [ShoppingCart, 'Toko online', 'Jual HP bekas dan aksesori dengan foto, stok, ongkir, dan pembayaran transfer.'],
   [CalendarDays, 'Jadwal teknisi', 'Jadwal yang bertabrakan ditolak. Setiap teknisi melihat tugasnya sendiri.'],
   [BarChart3, 'Laporan pemilik', 'Pendapatan servis, penjualan produk, dan kinerja teknisi ada di satu halaman.'],
-  [UserCog, 'Hak akses karyawan', 'Teknisi, penjual, dan admin punya halaman berbeda. Perubahan oleh admin tercatat.'],
+  [LockKeyhole, 'Hak akses karyawan', 'Teknisi, penjual, dan admin punya halaman berbeda. Perubahan oleh admin tercatat.'],
+];
+const steps = [
+  [Store, 'Isi profil toko', 'Masukkan nama, logo, alamat, jam buka, dan rekening. Pelanggan langsung melihatnya di halaman depan toko Anda.'],
+  [UserCog, 'Daftarkan teknisi dan harga acuan', 'Teknisi membuat akun, lalu admin menyetujuinya. Kisaran harga membantu pelanggan memperkirakan biaya sebelum datang.'],
+  [ClipboardPlus, 'Terima perangkat pertama', 'Buat tiketnya, kirim biaya, lalu mulai bekerja setelah pelanggan setuju.'],
+];
+const views = [
+  [Wrench, 'Teknisi', 'Meja servis', 'Daftar tugas hari ini, keluhan, foto perangkat, dan pesan pelanggan. Biaya dikirim dari tiket yang sama.'],
+  [Store, 'Pemilik toko', 'Ruang admin', 'Pendapatan servis, penjualan produk, kinerja teknisi, dan klaim garansi yang menunggu jawaban.'],
+  [User, 'Pelanggan', 'HP sendiri', 'Rincian biaya untuk disetujui, tahap perbaikan, dan kartu garansi setelah perangkat diambil.'],
 ];
 const compare = [
   ['Perangkat masuk', 'Tiket dengan foto dan nomor', 'Tulisan tangan di nota'],
@@ -47,8 +58,9 @@ const compare = [
   ['Pembayaran servis', 'Tercatat per tiket', 'Dihitung dari isi laci'],
 ];
 const included = [
-  'Semua fitur di halaman ini', 'Akun untuk teknisi, penjual, dan admin', 'Database terpisah untuk toko Anda',
-  'Nama, logo, dan rekening toko sendiri', 'Halaman servis dan toko online untuk pelanggan',
+  [Wrench, 'Tiket, penawaran, dan tahap servis'], [ShieldCheck, 'Garansi digital dan klaim'],
+  [ShoppingCart, 'Toko online untuk HP dan aksesori'], [UserCog, 'Akun teknisi, penjual, dan admin'],
+  [Database, 'Database terpisah untuk toko Anda'], [Palette, 'Nama, logo, dan rekening sendiri'],
 ];
 const questions = [
   ['Apakah data toko saya tercampur dengan toko lain?', 'Tidak. Setiap toko memakai database sendiri, jadi data pelanggan dan catatan keuangan Anda terpisah.'],
@@ -58,9 +70,12 @@ const questions = [
   ['Apakah karyawan bisa melihat laporan keuangan?', 'Laporan toko hanya terbuka untuk admin. Teknisi melihat tugas dan pembayaran pada tiketnya.'],
 ];
 
-function Heading({ first, second, children }) {
+function Heading({ icon: Icon, label, first, second, children }) {
   return (
     <div className="l-head">
+      <span className="l-tag">
+        <i aria-hidden="true"><Icon /></i> {label}
+      </span>
       <h2>
         {first} <em>{second}</em>
       </h2>
@@ -72,11 +87,10 @@ function Heading({ first, second, children }) {
 function HeroScene() {
   return (
     <div className="scene" aria-hidden="true">
-      <div className="scene-lamp" />
       <div className="laptop">
         <div className="laptop-screen">
           <div className="laptop-top">
-            <img src="/mejaservis-mark.svg" alt="" />
+            <img src="/mejaservis-mark-hijau.svg" alt="" />
             <b>Tugas hari ini</b>
             <span>3 perangkat</span>
           </div>
@@ -124,14 +138,6 @@ function HeroScene() {
           Perbaikan boleh dimulai
         </span>
       </div>
-      <svg className="scene-tools" viewBox="0 0 220 120" fill="none">
-        <path d="M14 92 96 60" stroke="#d9c7c2" strokeWidth="5" strokeLinecap="round" />
-        <path d="M92 53q-5 3-3 9l4 9q3 6 9 3l70-28q9-4 5-13l-3-7q-4-9-13-5z" fill="#ed5b40" />
-        <path d="m112 58 52-21M116 66l52-21" stroke="#982a13" strokeWidth="3" strokeLinecap="round" />
-        <circle cx="188" cy="94" r="7" stroke="#d9c7c2" strokeWidth="4" />
-        <circle cx="160" cy="104" r="5" stroke="#d9c7c2" strokeWidth="4" />
-        <path d="M184 94h8M157 104h6" stroke="#d9c7c2" strokeWidth="2.5" />
-      </svg>
     </div>
   );
 }
@@ -157,30 +163,59 @@ export function Landing({ onDemo }) {
     <div className="landing">
       <section className="l-hero">
         <div className="wrap">
+          <span className="l-tag l-tag-dark">
+            <i className="dot" /> Untuk toko servis HP dan laptop
+          </span>
           <h1>
-            Servis HP tercatat <em>dari masuk sampai garansi</em>
+            Terima HP rusak, <em>biaya disetujui dulu.</em> Garansinya tercatat.
           </h1>
           <p>
-            Aplikasi untuk toko servis HP dan laptop. Pelanggan menyetujui biaya dan melihat tahap perbaikan dari
-            HP-nya sendiri.
+            Pelanggan membaca rincian biaya dan tahap perbaikan dari HP-nya sendiri. Toko punya catatannya.
           </p>
-          <div className="actions">
-            <button className="btn btn-large l-solid" onClick={() => goTo('simulasi')}>
-              Coba simulasinya <ArrowRight size={20} />
-            </button>
-            {demo('l-ghost')}
-          </div>
         </div>
         <HeroScene />
+        <div className="actions">
+          <button className="btn btn-large btn-primary" onClick={() => goTo('simulasi')}>
+            Coba simulasi <ArrowRight size={20} />
+          </button>
+          {demo('l-ghost')}
+        </div>
       </section>
+
+      <div className="wrap offers">
+        <div>
+          <i>
+            <ClipboardList size={24} />
+          </i>
+          <span>
+            <b>Contoh toko</b>
+            Masuk sebagai admin, teknisi, atau pelanggan
+          </span>
+          <button className="btn btn-primary" onClick={onDemo}>
+            Buka contoh
+          </button>
+        </div>
+        <div>
+          <i>
+            <Globe size={24} />
+          </i>
+          <span>
+            <b>Tanpa pasang aplikasi</b>
+            Dibuka lewat browser di HP atau laptop
+          </span>
+          <button className="btn" onClick={() => goTo('cara-kerja')}>
+            Cara kerja
+          </button>
+        </div>
+      </div>
 
       <div className="ticker">
         <div>
           {[0, 1].map((copy) => (
             <ul key={copy} aria-hidden={copy === 1 || undefined}>
-              {trades.map((name) => (
+              {trades.map(([Icon, name]) => (
                 <li key={name}>
-                  <Wrench size={17} /> {name}
+                  <i aria-hidden="true"><Icon /></i> {name}
                 </li>
               ))}
             </ul>
@@ -190,20 +225,20 @@ export function Landing({ onDemo }) {
 
       <section className="l-section l-tinted" id="simulasi">
         <div className="wrap">
-          <Heading first="Tekan menunya," second="selesaikan satu servis">
+          <Heading icon={Pointer} label="Coba sendiri" first="Tekan tombol menunya," second="selesaikan satu servis">
             Contoh ini memakai urutan kerja yang sama dengan aplikasinya. Tidak ada data yang disimpan.
           </Heading>
-          <Simulation action={<div className="actions">{demo('btn-primary')}</div>} />
+          <Simulation action={demo('btn-primary')} />
         </div>
       </section>
 
       <section className="l-section">
         <div className="wrap">
-          <Heading first="Toko Anda" second="memegang data dan uangnya" />
+          <Heading icon={KeyRound} label="Milik toko" first="Data dan uangnya" second="dipegang toko Anda" />
           <ul className="facts-row">
             {facts.map(([Icon, title, text]) => (
               <li key={title}>
-                <Icon size={30} />
+                <i aria-hidden="true"><Icon /></i>
                 <b>{title}</b>
                 <span>{text}</span>
               </li>
@@ -215,29 +250,31 @@ export function Landing({ onDemo }) {
       <section className="l-section l-night">
         <div className="wrap pain">
           <div>
+            <span className="l-tag l-tag-dark">
+              <i aria-hidden="true"><TriangleAlert /></i> Masalah di toko servis
+            </span>
             <h2>
               Servis ramai, <em>catatannya tercecer</em>
             </h2>
             <ul>
               {problems.map(([Icon, title, text]) => (
                 <li key={title}>
-                  <Icon size={24} />
+                  <i aria-hidden="true"><Icon /></i>
                   <span>
-                    <b>{title}</b>
-                    {text}
+                    <b>{title}:</b> {text}
                   </span>
                 </li>
               ))}
             </ul>
           </div>
           <div className="cure">
-            <img src="/mejaservis-mark.svg" alt="" />
+            <img src="/mejaservis-mark-hijau.svg" alt="" />
             <h3>Satu tiket untuk setiap perangkat</h3>
             <p>Pemilik toko, teknisi, dan pelanggan membuka catatan yang sama.</p>
             <ul>
               {answers.map(([title, text]) => (
                 <li key={title}>
-                  <CircleCheck size={22} />
+                  <Check size={20} />
                   <span>
                     <b>{title}</b> {text}
                   </span>
@@ -250,13 +287,11 @@ export function Landing({ onDemo }) {
 
       <section className="l-section" id="fitur">
         <div className="wrap">
-          <Heading first="Fitur untuk meja depan," second="meja teknisi, dan pemilik toko" />
+          <Heading icon={LayoutGrid} label="Fitur lengkap" first="Fitur untuk meja depan," second="meja teknisi, dan pemilik toko" />
           <ul className="feature-grid">
             {features.map(([Icon, title, text]) => (
               <li key={title}>
-                <i>
-                  <Icon size={26} />
-                </i>
+                <i aria-hidden="true"><Icon /></i>
                 <h3>{title}</h3>
                 <p>{text}</p>
               </li>
@@ -267,62 +302,47 @@ export function Landing({ onDemo }) {
 
       <section className="l-section l-tinted" id="cara-kerja">
         <div className="wrap">
-          <Heading first="Tiga langkah" second="sampai servis pertama" />
+          <Heading icon={Route} label="Cara kerja" first="Tiga langkah" second="sampai servis pertama" />
           <ol className="how">
-            <li>
-              <div>
-                <span className="how-number">1</span>
-                <h3>Isi profil toko</h3>
-                <p>Masukkan nama, logo, alamat, jam buka, dan rekening. Pelanggan langsung melihatnya di halaman depan toko Anda.</p>
-              </div>
-              <div className="how-art how-profile" aria-hidden="true">
-                <Store size={42} />
-                <b>Nama toko Anda</b>
-                <span>Buka Senin sampai Sabtu</span>
-              </div>
-            </li>
-            <li>
-              <div>
-                <span className="how-number">2</span>
-                <h3>Daftarkan teknisi dan harga acuan</h3>
-                <p>Teknisi membuat akun, lalu admin menyetujuinya. Kisaran harga membantu pelanggan memperkirakan biaya sebelum datang.</p>
-              </div>
-              <div className="how-art" aria-hidden="true">
-                <dl>
-                  <div>
-                    <dt>Ganti layar</dt>
-                    <dd>{money(350000)}</dd>
-                  </div>
-                  <div>
-                    <dt>Ganti baterai</dt>
-                    <dd>{money(180000)}</dd>
-                  </div>
-                  <div>
-                    <dt>Servis konektor</dt>
-                    <dd>{money(120000)}</dd>
-                  </div>
-                </dl>
-              </div>
-            </li>
-            <li>
-              <div>
-                <span className="how-number">3</span>
-                <h3>Terima perangkat pertama</h3>
-                <p>Buat tiketnya, kirim biaya, lalu mulai bekerja setelah pelanggan setuju.</p>
-              </div>
-              <div className="how-art how-profile" aria-hidden="true">
-                <ClipboardPlus size={42} />
-                <b>Tiket MS-001</b>
-                <span>Menunggu persetujuan biaya</span>
-              </div>
-            </li>
+            {steps.map(([Icon, title, text], i) => (
+              <li key={title}>
+                <div>
+                  <span className="how-number" aria-hidden="true">
+                    0{i + 1}
+                  </span>
+                  <h3>{title}</h3>
+                  <p>{text}</p>
+                </div>
+                <div className="how-art" aria-hidden="true">
+                  <Icon />
+                </div>
+              </li>
+            ))}
           </ol>
         </div>
       </section>
 
-      <section className="l-section l-night">
+      <section className="l-section">
         <div className="wrap">
-          <Heading first="MejaServis" second="dibanding nota dan chat" />
+          <Heading icon={Users} label="Tiga tampilan" first="Satu tiket" second="dibuka dari tiga sisi" />
+          <ul className="views">
+            {views.map(([Icon, who, where, text]) => (
+              <li key={who}>
+                <p>{text}</p>
+                <i aria-hidden="true"><Icon /></i>
+                <span>
+                  <b>{who}</b>
+                  {where}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+
+      <section className="l-section l-night l-versus">
+        <div className="wrap">
+          <Heading icon={Scale} label="Perbandingan" first="MejaServis" second="dan nota kertas" />
           <table className="versus">
             <thead>
               <tr>
@@ -337,12 +357,12 @@ export function Landing({ onDemo }) {
                   <th scope="row">{topic}</th>
                   <td>
                     <span>
-                      <CircleCheck size={20} aria-label="MejaServis" /> {after}
+                      <i aria-hidden="true"><Check /></i> {after}
                     </span>
                   </td>
                   <td>
                     <span>
-                      <CircleX size={20} aria-label="Nota dan chat" /> {before}
+                      <i aria-hidden="true"><X /></i> {before}
                     </span>
                   </td>
                 </tr>
@@ -354,31 +374,44 @@ export function Landing({ onDemo }) {
 
       <section className="l-section" id="paket">
         <div className="wrap">
-          <Heading first="Satu paket" second="untuk satu toko" />
+          <Heading icon={Package} label="Paket" first="Satu paket" second="untuk satu toko" />
           <div className="plan">
+            <span className="plan-badge">Langganan bulanan</span>
             <div>
-              <h3>Langganan bulanan</h3>
+              <h3>MejaServis untuk satu toko servis</h3>
+              <p>Semua fitur di halaman ini, dengan halaman servis dan toko online atas nama toko Anda.</p>
+              <strong>{wa ? 'Tanya harga' : 'Segera diumumkan'}</strong>
               <p>
                 {wa
-                  ? 'Tanyakan harga per bulan lewat WhatsApp. Ceritakan juga jumlah teknisi dan servis harian Anda.'
-                  : 'Harga per bulan belum diumumkan. Sementara itu, semua halamannya bisa dicoba di contoh toko.'}
+                  ? 'Ceritakan jumlah teknisi dan servis harian Anda lewat WhatsApp.'
+                  : 'Sementara itu, semua halamannya bisa dicoba di contoh toko.'}
               </p>
-              {ask('l-white')}
+              {ask('btn-primary btn-full')}
             </div>
-            <ul className="ticks">
-              {included.map((item) => (
-                <li key={item}>
-                  <Check size={16} /> {item}
-                </li>
-              ))}
-            </ul>
+            <div className="plan-list">
+              <b>Yang didapat toko Anda</b>
+              <ul>
+                {included.map(([Icon, text]) => (
+                  <li key={text}>
+                    <i aria-hidden="true"><Icon /></i> {text}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+          <div className="trial">
+            <div>
+              <h3>Coba dulu sebelum berlangganan</h3>
+              <p>Contoh toko berisi tiket, produk, dan laporan untuk dicoba.</p>
+            </div>
+            {demo('l-dark')}
           </div>
         </div>
       </section>
 
       <section className="l-section l-tinted" id="tanya">
         <div className="wrap">
-          <Heading first="Pertanyaan" second="dari pemilik toko" />
+          <Heading icon={CircleHelp} label="Tanya jawab" first="Pertanyaan" second="dari pemilik toko" />
           <div className="faq">
             {questions.map(([question, answer]) => (
               <details key={question}>
@@ -397,14 +430,15 @@ export function Landing({ onDemo }) {
 
       <section className="l-close">
         <div className="wrap">
+          <img src="/mejaservis-mark-hijau.svg" alt="" />
           <h2>Coba dengan satu HP yang masuk hari ini</h2>
           <p>Buka contoh toko sebagai admin, teknisi, atau pelanggan.</p>
           <div className="actions">
-            {demo('l-white')}
+            {demo('l-dark')}
             {wa ? (
-              ask('l-ghost')
+              ask('l-white')
             ) : (
-              <button className="btn btn-large l-ghost" onClick={() => goTo('simulasi')}>
+              <button className="btn btn-large l-white" onClick={() => goTo('simulasi')}>
                 Ulangi simulasi
               </button>
             )}

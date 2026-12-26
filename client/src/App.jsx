@@ -433,9 +433,16 @@ function App() {
                 </button>
               </>
             ) : (
-              <button className="btn btn-primary" onClick={login}>
-                Masuk
-              </button>
+              <>
+                {landing && demoAccounts.length > 0 && (
+                  <button className="demo-link" onClick={login}>
+                    Contoh toko
+                  </button>
+                )}
+                <button className="btn btn-primary" onClick={login}>
+                  Masuk{landing && <span> aplikasi</span>}
+                </button>
+              </>
             )}
             <button className="icon-button menu-button" aria-label="Buka menu" onClick={() => setModal({ type: 'menu' })}>
               <Menu size={25} />
@@ -475,7 +482,7 @@ function App() {
           </Suspense>
         </ErrorBoundary>
       </main>
-      <Footer onNavigate={go} landing={landing} />
+      <Footer onNavigate={go} sections={landing && sections.map(sectionButton)} />
       {!landing && role === 'customer' && (
         <AssistantChat
           open={assistantOpen}
@@ -545,9 +552,9 @@ function App() {
   );
 }
 
-function Footer({ onNavigate, landing }) {
+function Footer({ onNavigate, sections }) {
   const links = [
-    ...(landing ? [] : [['services', 'Servis'], ['marketplace', 'Belanja']]),
+    ...(sections ? [] : [['services', 'Servis'], ['marketplace', 'Belanja']]),
     ['contact', 'Kontak'],
     ['terms', 'Ketentuan layanan'],
     ['privacy', 'Kebijakan privasi'],
@@ -555,8 +562,18 @@ function Footer({ onNavigate, landing }) {
   return (
     <footer className="site-footer">
       <div className="wrap">
-        <BrandLockup />
+        <div>
+          <BrandLockup />
+          {sections && <p>Aplikasi tiket, biaya, dan garansi untuk toko servis HP dan laptop.</p>}
+        </div>
+        {sections && (
+          <nav aria-label="Isi halaman">
+            <b>Isi halaman</b>
+            {sections}
+          </nav>
+        )}
         <nav aria-label="Kaki halaman">
+          {sections && <b>Layanan</b>}
           {links.map(([id, label]) => (
             <button key={id} onClick={() => onNavigate(id)}>
               {label}
