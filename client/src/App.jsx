@@ -581,7 +581,7 @@ function App() {
           </Suspense>
         </ErrorBoundary>
       </main>
-      <Footer onNavigate={go} platform={platform} providerUrl={role === 'customer' ? meta?.providerUrl : null} sections={landing && sections.map(sectionButton)} />
+      <Footer onNavigate={go} platform={platform} providerUrl={meta?.providerUrl} showAd={role === 'customer'} sections={landing && sections.map(sectionButton)} />
       {!landing && !platform && role === 'customer' && (
         <AssistantChat
           open={assistantOpen}
@@ -652,7 +652,7 @@ function App() {
   );
 }
 
-function Footer({ onNavigate, platform, providerUrl, sections }) {
+function Footer({ onNavigate, platform, providerUrl, showAd, sections }) {
   const links = [
     ...(sections || platform ? [] : [['services', 'Servis'], ['marketplace', 'Belanja']]),
     ['contact', 'Kontak'],
@@ -682,13 +682,18 @@ function Footer({ onNavigate, platform, providerUrl, sections }) {
         </nav>
         {!sections && !platform && (
           <div className="provider">
-            <p>
+            <a
+              className="provider-brand"
+              href={providerUrl || undefined}
+              target="_blank"
+              rel="noopener"
+            >
               <img src="/mejaservis-mark.svg" alt="" />
               <span>
                 Didukung oleh <b>MejaServis</b>
               </span>
-            </p>
-            {providerUrl && (
+            </a>
+            {providerUrl && showAd && (
               <p>
                 Mau punya web untuk toko servis HP dan aksesoris?{' '}
                 <a href={`${providerUrl}/#daftar`} target="_blank" rel="noopener">
