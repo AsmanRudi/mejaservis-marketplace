@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { io } from 'socket.io-client';
 import { Bell, Menu, ShoppingCart } from 'lucide-react';
-import { API, attempt, demoAccounts, pageFromHash, readSession } from './lib.js';
+import { API, attempt, demoAccounts, initials, pageFromHash, readSession } from './lib.js';
 import {
   AskHost,
   BrandLockup,
@@ -208,11 +208,14 @@ function App() {
     document.title = store.storeName || 'MejaServis untuk toko servis HP dan laptop';
   }, [store.storeName]);
   useEffect(() => {
-    if (!store.logoVersion) return;
+    const letters = initials(store.storeName || '');
+    if (!store.logoVersion && !letters) return;
     const icon = document.querySelector('link[rel=icon]');
     icon.removeAttribute('type');
-    icon.href = `${API}/store/logo?v=${store.logoVersion}`;
-  }, [store.logoVersion]);
+    icon.href = store.logoVersion
+      ? `${API}/store/logo?v=${store.logoVersion}`
+      : `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#0a7a4f"/><text x="32" y="43" font-family="sans-serif" font-size="30" font-weight="700" text-anchor="middle" fill="#fff">${letters}</text></svg>`)}`;
+  }, [store.logoVersion, store.storeName]);
   useEffect(() => {
     if (!userId) return;
     // Bila API satu alamat dengan web, Socket.IO juga ada di alamat itu.

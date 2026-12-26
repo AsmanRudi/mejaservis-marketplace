@@ -120,6 +120,45 @@ export async function compressPhoto(file) {
   }
   throw new Error('Foto terlalu besar. Coba foto lain.');
 }
+// Tepi kosong dibuang agar logo tidak tampak kecil. Latar transparan dipertahankan.
+export async function prepareLogo(file) {
+  const bitmap = await createImageBitmap(file).catch(() => {
+    throw new Error('Logo tidak dapat dibaca. Gunakan PNG, JPEG, atau WebP.');
+  });
+  const canvas = document.createElement('canvas');
+  const draw = (size, x, y, width, height) => {
+    const scale = Math.min(1, size / Math.max(width, height));
+    canvas.width = Math.max(1, Math.round(width * scale));
+    canvas.height = Math.max(1, Math.round(height * scale));
+    const context = canvas.getContext('2d', { willReadFrequently: true });
+    context.drawImage(bitmap, x, y, width, height, 0, 0, canvas.width, canvas.height);
+    return context;
+  };
+  const { data } = draw(1024, 0, 0, bitmap.width, bitmap.height).getImageData(0, 0, canvas.width, canvas.height);
+  const clear = data[3] < 10;
+  const blank = (i) =>
+    data[i + 3] < 10 || (!clear && data[i] > 245 && data[i + 1] > 245 && data[i + 2] > 245);
+  let [left, top, right, bottom] = [canvas.width, canvas.height, -1, -1];
+  for (let y = 0; y < canvas.height; y++)
+    for (let x = 0; x < canvas.width; x++)
+      if (!blank((y * canvas.width + x) * 4)) {
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+        top = Math.min(top, y);
+        bottom = y;
+      }
+  if (right < 0) throw new Error('Gambar ini kosong. Pilih berkas logo yang lain.');
+  const ratio = bitmap.width / canvas.width;
+  const area = [left, top, right - left + 1, bottom - top + 1].map((n) => n * ratio);
+  for (const size of [512, 384, 256, 128]) {
+    draw(size, ...area);
+    const logo = canvas.toDataURL('image/png');
+    if (logo.length < 260000) return logo;
+  }
+  throw new Error('Logo terlalu besar. Coba berkas lain.');
+}
+export const initials = (name) =>
+  (name.match(/[\p{L}\p{N}]+/gu) || []).slice(0, 2).map((word) => [...word][0].toUpperCase()).join('');
 export const whatsappStatuses = {
   pending: 'Menunggu dikirim',
   not_configured: 'API belum dikonfigurasi',

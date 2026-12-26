@@ -10,20 +10,25 @@ import {
   Smartphone,
   X,
 } from 'lucide-react';
-import { API, money, date, methods, statuses, paymentLabels, reviewLabels, shortId } from './lib.js';
+import { API, initials, money, date, methods, statuses, paymentLabels, reviewLabels, shortId } from './lib.js';
 
 export const StoreContext = createContext({});
 
-export function BrandLockup() {
+// preview: logo yang belum disimpan, atau null bila logonya akan dihapus.
+export function BrandLockup({ preview }) {
   const store = useContext(StoreContext);
+  const saved = store.logoVersion && `${API}/store/logo?v=${store.logoVersion}`;
+  const logo = preview === undefined ? saved : preview;
+  const letters = initials(store.storeName || '');
   return (
     <span className="brand">
-      <img
-        src={
-          store.logoVersion ? `${API}/store/logo?v=${store.logoVersion}` : '/mejaservis-mark.svg'
-        }
-        alt=""
-      />
+      {logo ? (
+        <img className="store-logo" src={logo} alt="" />
+      ) : letters ? (
+        <span className="brand-initials" aria-hidden="true">{letters}</span>
+      ) : (
+        <img src="/mejaservis-mark.svg" alt="" />
+      )}
       <span>{store.storeName || 'MejaServis'}</span>
     </span>
   );

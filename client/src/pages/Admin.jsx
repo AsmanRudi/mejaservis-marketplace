@@ -1,8 +1,8 @@
-import { useState } from 'react';
+import { useContext, useState } from 'react';
 import { assignTechnician } from './Services.jsx';
 import { askNewPassword } from './Store.jsx';
-import { attempt, compressPhoto, date, dateTime, deviceTypes, displayEmail, methods, money, paymentLabels, paymentMethods, roles, shortId, statuses, whatsappStatuses } from '../lib.js';
-import { BrandLockup, Field, List, Loading, PageTitle, Panel, Pill, Row, Stats, ask, deviceName, useLoad } from '../ui.jsx';
+import { attempt, prepareLogo, date, dateTime, deviceTypes, displayEmail, methods, money, paymentLabels, paymentMethods, roles, shortId, statuses, whatsappStatuses } from '../lib.js';
+import { BrandLockup, StoreContext, Field, List, Loading, PageTitle, Panel, Pill, Row, Stats, ask, deviceName, useLoad } from '../ui.jsx';
 
 const groups = {
   Toko: {
@@ -354,7 +354,7 @@ function SettingsForm({ apiCall, notify, refresh, title, text, fields, extra, pr
     const body = Object.fromEntries(
       fields.filter((f) => f.name in edits).map((f) => [f.name, f.write ? f.write(edits[f.name], settings) : f.type === 'number' ? Number(edits[f.name]) : edits[f.name]])
     );
-    if (edits.logo) body.logo = edits.logo;
+    if ('logo' in edits) body.logo = edits.logo;
     await attempt(
       notify,
       async () => {
@@ -382,6 +382,7 @@ function SettingsForm({ apiCall, notify, refresh, title, text, fields, extra, pr
 }
 
 function StoreProfile(props) {
+  const hasLogo = Boolean(useContext(StoreContext).logoVersion);
   const max = { maxLength: 200 };
   return (
     <SettingsForm
@@ -401,16 +402,36 @@ function StoreProfile(props) {
       extra={(edits, setEdits) => (
         <div className="field">
           <label htmlFor="logo-toko">Logo</label>
-          {edits.logo ? <img className="logo-preview" src={edits.logo} alt="Pratinjau logo" /> : <BrandLockup />}
+          <BrandLockup preview={edits.logo} />
           <input
             id="logo-toko"
             type="file"
             accept="image/jpeg,image/png,image/webp"
+            aria-describedby="logo-bantuan"
             onChange={(e) => {
               const file = e.target.files[0];
-              if (file) attempt(props.notify, async () => { const logo = await compressPhoto(file); setEdits((old) => ({ ...old, logo })); });
+              e.target.value = '';
+              if (file) attempt(props.notify, async () => { const logo = await prepareLogo(file); setEdits((old) => ({ ...old, logo })); });
             }}
           />
+          <small id="logo-bantuan">
+            {edits.logo
+              ? 'Begini logo Anda akan tampil. Tekan Simpan perubahan untuk memakainya.'
+              : edits.logo === null
+                ? 'Logo akan dihapus setelah Anda menekan Simpan perubahan.'
+                : 'Pilih gambar dari galeri atau komputer. Ukurannya dirapikan otomatis. Tanpa logo, yang tampil inisial nama toko.'}
+          </small>
+          {'logo' in edits ? (
+            <button type="button" className="link" onClick={() => setEdits(({ logo: _logo, ...rest }) => rest)}>
+              Batal ganti logo
+            </button>
+          ) : (
+            hasLogo && (
+              <button type="button" className="link" onClick={() => setEdits((old) => ({ ...old, logo: null }))}>
+                Hapus logo
+              </button>
+            )
+          )}
         </div>
       )}
     />

@@ -1,6 +1,6 @@
 import { useContext } from 'react';
 import { createPortal } from 'react-dom';
-import { date, dateTime, money, paymentMethods, shortId } from '../lib.js';
+import { API, date, dateTime, money, paymentMethods, shortId } from '../lib.js';
 import { StoreContext, deviceName } from '../ui.jsx';
 
 // Hanya terlihat saat mencetak; lebarnya pas untuk printer struk maupun kertas biasa.
@@ -32,6 +32,7 @@ export function Receipt({ service: s, quote, warranty }) {
     ));
   return createPortal(
     <section className="receipt" aria-hidden="true">
+      {store.logoVersion && <img src={`${API}/store/logo?v=${store.logoVersion}`} alt="" />}
       <h1>{store.storeName || 'Nota servis'}</h1>
       <p>{[store.contactAddress, store.contactPhone].filter(Boolean).join('. ')}</p>
       <dl>{rows(facts)}</dl>

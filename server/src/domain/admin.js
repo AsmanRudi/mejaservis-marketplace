@@ -383,11 +383,12 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
           .string()
           .max(280000)
           .refine(isValidServiceImage, 'Logo tidak valid atau lebih dari 200 KB')
+          .nullable()
           .optional(),
       })
       .strict()
       .parse(req.body);
-    if (b.logo) b.logoVersion = Date.now();
+    if (b.logo !== undefined) b.logoVersion = b.logo && Date.now();
     const cfg = await Config.findOneAndUpdate(
       { key: 'platform' },
       { $set: Object.fromEntries(Object.entries(b).map(([key, value]) => [`value.${key}`, value])) },

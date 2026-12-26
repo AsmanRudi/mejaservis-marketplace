@@ -426,6 +426,26 @@ test('menyimpan sebagian pengaturan admin tidak menghapus yang lain', { skip }, 
   assert.equal(body.commissionRate, 0);
 });
 
+test('logo toko diganti, disajikan, dan dihapus pemiliknya', { skip }, async () => {
+  const png = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10, 1, 2]);
+  const save = (logo, as = 'admin') => call('/admin/settings', { as, method: 'PATCH', body: { logo } });
+  const url = `data:image/png;base64,${png.toString('base64')}`;
+  assert.equal((await save(url, 'customer')).status, 403);
+  for (const bad of ['data:image/svg+xml;base64,PHN2Zz4=', 'https://contoh.id/logo.png', `data:image/png;base64,${Buffer.from('<script>').toString('base64')}`])
+    assert.equal((await save(bad)).status, 400);
+  const saved = await save(url);
+  assert.equal(saved.status, 200);
+  assert.equal(saved.body.logo, undefined);
+  assert.ok((await call('/meta')).body.store.logoVersion);
+  const served = await fetch(`${origin}/api/store/logo`);
+  assert.equal(served.headers.get('content-type'), 'image/png');
+  assert.equal(served.headers.get('x-content-type-options'), 'nosniff');
+  assert.deepEqual(Buffer.from(await served.arrayBuffer()), png);
+  assert.equal((await save(null)).status, 200);
+  assert.equal((await call('/meta')).body.store.logoVersion, null);
+  assert.equal((await call('/store/logo')).status, 404);
+});
+
 test('notifikasi dapat ditandai dibaca dan memakai label Indonesia', { skip }, async () => {
   const before = (await call('/notifications', { as: 'customer' })).body;
   assert.ok(before.some((n) => !n.read));
