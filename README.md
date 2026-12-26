@@ -98,7 +98,7 @@ Contoh alur servis: pelanggan membuat permintaan â†’ teknisi mengirim estimasi â
 - Chat AI dan WhatsApp membutuhkan kredensial/provider; WhatsApp juga memerlukan opt-in, template Meta yang disetujui, dan webhook.
 - Email reset sandi memakai Resend dan foto memakai Cloudflare R2 bila kuncinya diisi di `server/.env`; keduanya belum dicoba dengan akun sungguhan. Tanpa R2, foto disimpan di MongoDB. Tiap tiket memuat paling banyak tiga foto.
 - Pembatasan login disimpan di memori proses, jadi satu toko hanya boleh memakai satu proses.
-- Situs MejaServis terbit di Vercel (`https://mejaservis-api.vercel.app`) dari branch `main`. Socket.IO realtime lokal tidak bertahan di Vercel Functions; produksi memerlukan layanan realtime terpisah.
+- Situs MejaServis terbit di Vercel (`https://mejaservis-web.vercel.app`) dari branch `main`. Socket.IO realtime lokal tidak bertahan di Vercel Functions; produksi memerlukan layanan realtime terpisah.
 - Jangan gunakan akun demo atau database lokal untuk data produksi. Sebelum rilis, siapkan backup, observability, kebijakan privasi, dan uji keamanan.
 
 ## 6. Tiga issue berikutnya yang masuk akal
