@@ -13,14 +13,18 @@ async function call(path, { as, method = 'GET', body, headers = {} } = {}) {
   const response = await fetch(`${origin}/api${path}`, {
     method,
     headers: {
-      ...(as ? { Authorization: `Bearer ${tokens[as]}` } : {}),
+      ...(as ? { Cookie: tokens[as] } : {}),
       ...(body ? { 'Content-Type': 'application/json' } : {}),
       ...headers,
     },
     body: body ? JSON.stringify(body) : undefined,
   });
   const text = await response.text();
-  return { status: response.status, headers: response.headers, body: text ? JSON.parse(text) : null };
+  const cookie = response.headers
+    .getSetCookie()
+    .map((row) => row.split(';')[0])
+    .find((row) => row.startsWith('sesi_'));
+  return { cookie, status: response.status, headers: response.headers, body: text ? JSON.parse(text) : null };
 }
 const ticket = (extra = {}) => ({
   device: { brand: 'Samsung', model: 'A54', type: 'Phone' },
@@ -58,12 +62,12 @@ before(async () => {
     admin: 'admin',
     root: 'superadmin',
   })) {
-    const { body } = await call('/auth/demo-login', {
+    const { body, cookie } = await call('/auth/demo-login', {
       method: 'POST',
       body: { email: `${email}@techcare.test` },
       headers: { 'X-Forwarded-For': '10.0.0.1' },
     });
-    tokens[key] = body.token;
+    tokens[key] = cookie;
     ids[key] = body.user.id;
   }
 });
@@ -465,7 +469,7 @@ test('teknisi baru aktif setelah diverifikasi dan dapat mengatur profilnya', { s
       body: { email: 'teknisi-baru@example.test', password: 'sandi-uji-123' },
       headers: { 'X-Forwarded-For': '203.0.113.20' },
     })
-  ).body.token;
+  ).cookie;
   const profile = (options) => call('/technician/profile', { as: 'baru', ...options });
   assert.equal((await profile()).status, 403);
   const made = await call('/role-applications', {
@@ -533,6 +537,68 @@ test('batas percobaan login dihitung per pengunjung, bukan bersama', { skip }, a
   assert.equal(last.status, 429);
   assert.equal((await attempt('203.0.113.6')).status, 401);
   assert.equal((await call('/auth/me', { as: 'customer', headers: { 'X-Forwarded-For': '203.0.113.5' } })).status, 200);
+});
+
+test('sesi berakhir bila lama tidak dipakai atau sudah terlalu lama', { skip }, async () => {
+  const { sessionLimits } = await import('../src/security.js');
+  const { default: jwt } = await import('jsonwebtoken');
+  const name = tokens.root.split('=')[0];
+  const { ver } = jwt.decode(tokens.root.slice(name.length + 1));
+  const open = async (key, { used = 0, since = used }, path = '/auth/me') => {
+    const now = Math.floor(Date.now() / 1000);
+    const claims = { sub: ids[key], ver, at: now - since, iat: now - used };
+    tokens.lama = `${name}=${jwt.sign(claims, process.env.JWT_SECRET)}`;
+    const { status, headers } = await call(path, { as: 'lama' });
+    return { status, renewed: headers.getSetCookie()[0] };
+  };
+  const { staff, customer } = sessionLimits;
+  for (const key of ['root', 'admin', 'tech', 'tech2', 'seller']) {
+    assert.equal((await open(key, { used: staff.idle - 5 })).status, 200, key);
+    assert.equal((await open(key, { used: staff.idle + 5 })).status, 401, key);
+    assert.equal((await open(key, { since: staff.max + 5 })).status, 401, key);
+  }
+  assert.equal((await open('business', { used: staff.idle + 5 })).status, 200);
+  assert.equal((await open('business', { used: customer.idle + 5 })).status, 401);
+  assert.equal((await open('business', { since: customer.max + 5 })).status, 401);
+  // Dipakai: diperpanjang, tetapi jam masuknya tetap. Pemeriksaan notifikasi tidak memperpanjang.
+  const { renewed } = await open('root', { used: 600, since: 7200 });
+  const next = jwt.decode(renewed.split(';')[0].slice(name.length + 1));
+  assert.ok(Math.abs(next.iat - next.at - 7200) <= 2);
+  assert.match(renewed, /HttpOnly/);
+  assert.match(renewed, /SameSite=Strict/);
+  assert.equal((await open('root', { used: 600 }, '/notifications')).renewed, undefined);
+  assert.equal((await open('root', { used: 10 })).renewed, undefined);
+});
+
+test('perintah dari situs lain ditolak dan sandi tidak bisa ditebak dari banyak alamat', { skip }, async () => {
+  const send = (origin) =>
+    call('/notifications/read', { as: 'root', method: 'POST', headers: { Origin: origin } });
+  assert.equal((await send('https://jahat.contoh')).status, 403);
+  assert.equal((await send('null')).status, 403);
+  assert.equal((await send(origin)).status, 204);
+
+  const login = (password, n, headers = {}) =>
+    call('/auth/login', {
+      method: 'POST',
+      body: { email: 'seller@techcare.test', password },
+      headers: { 'X-Forwarded-For': `198.51.100.${n}`, ...headers },
+    });
+  const first = await login('demo1234', 200);
+  assert.equal(first.status, 200);
+  assert.equal(first.body.token, undefined);
+  const device = first.headers.getSetCookie().find((row) => row.startsWith('perangkat_')).split(';')[0];
+  for (let i = 0; i < 20; i++) assert.equal((await login('salah', i)).status, 401);
+  assert.equal((await login('demo1234', 100)).status, 429);
+  // Pemilik akun di perangkatnya sendiri tidak ikut terkunci.
+  assert.equal((await login('demo1234', 101, { Cookie: device })).status, 200);
+  tokens.perangkat = device.replace('perangkat_', 'sesi_');
+  assert.equal((await call('/auth/me', { as: 'perangkat' })).status, 401);
+  const injected = await call(`/services/${ids.root}/assign`, {
+    as: 'root',
+    method: 'POST',
+    body: { technicianId: { $ne: null } },
+  });
+  assert.equal(injected.status, 404);
 });
 
 test('login tidak membedakan waktu untuk email yang tidak terdaftar', { skip }, async () => {
@@ -674,13 +740,13 @@ test('hanya pemilik yang menambah karyawan dan mengatur ulang kata sandi', { ski
   assert.ok((await call('/services/technicians')).body.some((row) => row.userId === made.body.id));
   const login = (email, password) =>
     call('/auth/login', { method: 'POST', body: { email, password }, headers: { 'X-Forwarded-For': '10.0.0.8' } });
-  tokens.andi = (await login(staff.email, staff.password)).body.token;
+  tokens.andi = (await login(staff.email, staff.password)).cookie;
   const reset = (as, id) => call(`/admin/users/${id}/password`, { as, method: 'POST', body: { password: 'baru-12345' } });
   assert.equal((await reset('admin', made.body.id)).status, 403);
   assert.equal((await reset('root', ids.root)).status, 409);
   assert.equal((await reset('root', made.body.id)).status, 204);
   assert.equal((await call('/auth/me', { as: 'andi' })).status, 401);
-  tokens.andi = (await login(staff.email, 'baru-12345')).body.token;
+  tokens.andi = (await login(staff.email, 'baru-12345')).cookie;
 
   const change = (body) =>
     call('/auth/credentials', { as: 'andi', method: 'POST', body, headers: { 'X-Forwarded-For': '10.0.0.8' } });
@@ -690,7 +756,7 @@ test('hanya pemilik yang menambah karyawan dan mengatur ulang kata sandi', { ski
   const changed = await change({ current: 'baru-12345', email: 'Andi.Baru@toko.test', password: 'milik-sendiri' });
   assert.equal(changed.status, 200);
   assert.equal((await call('/auth/me', { as: 'andi' })).status, 401);
-  tokens.andi = changed.body.token;
+  tokens.andi = changed.cookie;
   assert.equal((await call('/auth/me', { as: 'andi' })).body.user.email, 'andi.baru@toko.test');
   assert.equal((await login('andi.baru@toko.test', 'milik-sendiri')).status, 200);
   await call(`/admin/users/${made.body.id}/status`, { as: 'root', method: 'PATCH', body: { status: 'suspended', reason: 'Sudah berhenti' } });

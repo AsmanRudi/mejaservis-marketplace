@@ -86,7 +86,7 @@ Contoh alur servis: pelanggan membuat permintaan â†’ teknisi mengirim estimasi â
 - **Frontend:** React 18 dan Vite; antarmuka memakai CSS proyek.
 - **Backend:** Node.js, Express REST API, dan Socket.IO untuk realtime lokal.
 - **Data:** MongoDB dengan Mongoose; transaksi membutuhkan replica set.
-- **Akses dan validasi:** JWT, pemeriksaan role di server, Zod, Helmet, dan pembatasan laju login.
+- **Akses dan validasi:** sesi JWT di cookie HttpOnly dengan batas waktu, pemeriksaan role dan asal permintaan di server, Zod, Helmet, dan pembatasan percobaan masuk. Angka batasnya ada di `server/src/security.js`.
 - **Integrasi eksternal:** adapter AI, pembayaran, pengiriman, dan notifikasi memisahkan layanan live dari mode demo/simulasi.
 
 ## 5. Batasan

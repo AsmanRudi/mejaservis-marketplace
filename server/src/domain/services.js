@@ -450,7 +450,7 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
       const row = await ServiceRequest.findById(req.params.id);
       if (!row) return res.status(404).json({ error: 'Tiket tidak ditemukan.' });
       const isAdmin = req.user.roles.some((role) => ['admin', 'super_admin'].includes(role));
-      const target = req.body.technicianId || req.user.id;
+      const target = z.string().regex(/^[a-f0-9]{24}$/i).optional().parse(req.body.technicianId || undefined) || req.user.id;
       if (!canAssignTechnician({ actorId: req.user.id, targetId: target, isAdmin }))
         return res.status(403).json({ error: 'Teknisi hanya dapat menerima tugas untuk dirinya.' });
       const profile = await TechnicianProfile.findOne({

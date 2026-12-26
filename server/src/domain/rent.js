@@ -1,8 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
-import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
 import { Account, Config, RentInvoice, Product, ServiceRequest, Tenant } from '../models.js';
 import { emailEnabled, sendEmail } from '../email.js';
+import { limiter } from '../security.js';
 import { audit, notifyAdmins } from './shared.js';
 
 // Dua sisi dari sewa: situs MejaServis (PLATFORM=1) menagih dan memantau,
@@ -207,13 +207,7 @@ export function registerRentRoutes(app, { requireAuth, allow }) {
 
   app.post(
     '/api/platform/signup',
-    rateLimit({
-      windowMs: 60 * 60 * 1000,
-      limit: 10,
-      message: { error: 'Terlalu banyak pendaftaran. Coba lagi dalam satu jam.' },
-      standardHeaders: 'draft-7',
-      legacyHeaders: false,
-    }),
+    limiter({ windowMs: 60 * 60 * 1000, limit: 10 }, 'Terlalu banyak pendaftaran. Coba lagi dalam satu jam.'),
     async (req, res) => {
       const tenant = await Tenant.create({ ...tenantInput.parse(req.body), status: 'new', source: 'form' });
       await notifyAdmins('tenant', `${tenant.get('storeName')} mendaftar sebagai penyewa.`);

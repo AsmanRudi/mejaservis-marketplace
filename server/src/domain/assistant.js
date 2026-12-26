@@ -1,4 +1,4 @@
-import rateLimit from 'express-rate-limit';
+import { limiter } from '../security.js';
 import { z } from 'zod';
 import { publicStore } from './shared.js';
 
@@ -39,13 +39,7 @@ export function registerAssistantRoutes(app) {
   );
   app.post(
     '/api/assistant/chat',
-    rateLimit({
-      windowMs: 15 * 60 * 1000,
-      limit: 20,
-      standardHeaders: 'draft-7',
-      legacyHeaders: false,
-      message: { error: 'Terlalu banyak pesan. Coba lagi dalam 15 menit.' },
-    }),
+    limiter({ windowMs: 15 * 60 * 1000, limit: 20 }, 'Terlalu banyak pesan. Coba lagi dalam 15 menit.'),
     async (req, res) => {
       const { messages } = chatSchema.parse(req.body);
       const apiKey = process.env.OPENAI_API_KEY?.trim();

@@ -99,6 +99,7 @@ function App() {
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [prefill, setPrefill] = useState({ id: 0 });
   const user = session?.user;
+  const userId = user?.id;
   const role = user?.activeRole || user?.roles?.find((r) => r !== 'customer') || 'customer';
   const store = meta?.store || {};
   const demo = meta?.mode === 'demo';
@@ -127,27 +128,34 @@ function App() {
   function updateSession(value) {
     setSession(value);
     if (value) localStorage.setItem('techcare-session', JSON.stringify(value));
-    else localStorage.removeItem('techcare-session');
+    else {
+      localStorage.removeItem('techcare-session');
+      setServices([]);
+      setOrders([]);
+      setCart([]);
+      setNotifications([]);
+    }
   }
   const apiCall = useCallback(
     async (path, options = {}) => {
       const response = await fetch(`${API}${path}`, {
         ...options,
         cache: 'no-store',
-        headers: {
-          ...(session?.token ? { Authorization: `Bearer ${session.token}` } : {}),
-          ...(options.body ? { 'Content-Type': 'application/json' } : {}),
-        },
+        credentials: 'include',
+        headers: options.body ? { 'Content-Type': 'application/json' } : {},
         body: options.body ? JSON.stringify(options.body) : undefined,
       }).catch(() => {
         throw new Error('Tidak dapat terhubung. Periksa internet Anda lalu coba lagi.');
       });
       const data = response.status === 204 ? null : await response.json().catch(() => ({}));
-      if (response.status === 401 && session?.token) updateSession(null);
+      if (response.status === 401 && userId) {
+        updateSession(null);
+        notify('Sesi berakhir. Silakan masuk kembali.');
+      }
       if (!response.ok) throw new Error(data?.error || `Permintaan gagal (${response.status}).`);
       return data;
     },
-    [session?.token]
+    [userId, notify]
   );
   const refresh = useCallback(async () => {
     setLoading(true);
@@ -162,7 +170,7 @@ function App() {
       setCategories(c);
       setTechnicians(t);
       setApiUp(true);
-      if (session?.token) {
+      if (userId) {
         const [s, o, cr, n] = await Promise.all(
           ['/services', '/orders', '/cart', '/notifications'].map((path) => apiCall(path))
         );
@@ -176,15 +184,23 @@ function App() {
         );
       }
     } catch (error) {
-      if (session?.token) notify(error.message);
+      if (userId) notify(error.message);
       setApiUp(false);
     } finally {
       setLoading(false);
     }
-  }, [apiCall, session?.token, notify]);
+  }, [apiCall, userId, notify]);
   useEffect(() => {
     refresh();
   }, [refresh]);
+  useEffect(() => {
+    // Akun diganti atau keluar di tab lain: tab ini ikut menyesuaikan.
+    const onStorage = (event) => {
+      if (event.key === 'techcare-session' && readSession()?.user.id !== userId) window.location.reload();
+    };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, [userId]);
   useEffect(() => {
     if (resetToken) window.history.replaceState(null, '', '#home');
   }, []);
@@ -198,26 +214,33 @@ function App() {
     icon.href = `${API}/store/logo?v=${store.logoVersion}`;
   }, [store.logoVersion]);
   useEffect(() => {
-    if (!session?.token) return;
+    if (!userId) return;
     // Bila API satu alamat dengan web, Socket.IO juga ada di alamat itu.
     const realtimeUrl =
       import.meta.env.VITE_REALTIME_URL ||
       (import.meta.env.DEV ? API.replace(/\/api$/, '') : API === '/api' ? window.location.origin : '');
-    const socket = realtimeUrl && io(realtimeUrl, { auth: { token: session.token } });
-    if (socket)
+    const socket = realtimeUrl && io(realtimeUrl, { withCredentials: true });
+    let retry;
+    if (socket) {
       socket.on('notification', (message) => {
         setNotifications((old) => [message, ...old]);
         notify(message.text || 'Ada kabar baru.');
       });
+      // Server memutus sambungan saat sesi diperbarui; jeda memberi waktu cookie baru tersimpan.
+      socket.on('disconnect', (reason) => {
+        if (reason === 'io server disconnect') retry = setTimeout(() => socket.connect(), 2000);
+      });
+    }
     const timer = setInterval(() => {
       if (socket?.connected || document.hidden) return;
       apiCall('/notifications').then(setNotifications, () => {});
     }, 60000);
     return () => {
       clearInterval(timer);
+      clearTimeout(retry);
       if (socket) socket.disconnect();
     };
-  }, [session?.token, apiCall, notify]);
+  }, [userId, apiCall, notify]);
   useEffect(() => {
     if (!toast) return;
     const timer = setTimeout(() => setToast(''), 5000);
@@ -232,10 +255,10 @@ function App() {
     return () => window.removeEventListener('popstate', onBack);
   }, []);
   useEffect(() => {
-    if (!session?.token || activePage !== 'notifications' || !unread) return;
+    if (!userId || activePage !== 'notifications' || !unread) return;
     apiCall('/notifications/read', { method: 'POST' }).catch(() => {});
     return () => setNotifications((old) => old.map((n) => ({ ...n, read: true })));
-  }, [activePage, apiCall, session?.token, unread]);
+  }, [activePage, apiCall, userId, unread]);
 
   const go = (page, tab) => {
     setAdminTab(tab || 'store');
@@ -286,10 +309,6 @@ function App() {
   async function logout() {
     await apiCall('/auth/logout', { method: 'POST' }).catch(() => {});
     updateSession(null);
-    setServices([]);
-    setOrders([]);
-    setCart([]);
-    setNotifications([]);
     go('home');
   }
 
@@ -423,7 +442,7 @@ function App() {
         onLogout={logout}
         categories={categories}
         onSession={updateSession}
-        onUser={(updated) => updateSession({ ...session, user: updated })}
+        onUser={(updated) => updateSession({ user: updated })}
       />
     ),
     orders: () => (

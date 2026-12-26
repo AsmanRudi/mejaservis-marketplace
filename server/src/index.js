@@ -2,18 +2,16 @@ import 'dotenv/config';
 import express from 'express';
 import cors from 'cors';
 import helmet from 'helmet';
-import rateLimit from 'express-rate-limit';
 import mongoose from 'mongoose';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Server as SocketServer } from 'socket.io';
-import jwt from 'jsonwebtoken';
 import { ZodError } from 'zod';
 import { registerRoutes, seedBase, setRealtime } from './domain.js';
 import { hasAnyRole, publicStore } from './domain/shared.js';
-import { Account } from './models.js';
+import { findSession, limiter, requireAuth, trustedOrigin } from './security.js';
 import { startRentJobs } from './domain/rent.js';
 import { storePage } from './store-page.js';
 
@@ -34,8 +32,13 @@ const corsOptions = {
     callback(null, !origin || allowedOrigins.has(origin));
   },
   methods: ['GET', 'POST', 'PATCH', 'PUT', 'DELETE'],
+  credentials: true,
 };
-export const io = server ? new SocketServer(server, { cors: corsOptions }) : null;
+export const io = server ? new SocketServer(server, {
+  cors: corsOptions,
+  allowRequest: (req, callback) =>
+    callback(null, trustedOrigin(req.headers.origin, req.headers.host, allowedOrigins)),
+}) : null;
 if (io) setRealtime(io);
 app.use(
   helmet({
@@ -61,8 +64,16 @@ app.use('/api', (req, res, next) => {
       })
     )
   );
+  // Jawaban API memuat data pelanggan, jadi tidak disimpan browser. Foto dan logo mengatur sendiri.
+  res.setHeader('Cache-Control', 'no-store');
+  if (
+    !['GET', 'HEAD', 'OPTIONS'].includes(req.method) &&
+    !trustedOrigin(req.headers.origin, req.headers.host, allowedOrigins)
+  )
+    return res.status(403).json({ error: 'Permintaan dari situs lain ditolak.' });
   next();
 });
+app.use('/api', limiter({ windowMs: 60 * 1000, limit: 600 }, 'Terlalu banyak permintaan. Coba lagi sebentar.'));
 app.use(
   express.json({
     limit: '1mb',
@@ -73,14 +84,14 @@ app.use(
 );
 app.use(
   '/api/auth',
-  rateLimit({
-    windowMs: 15 * 60 * 1000,
-    limit: 40,
-    skip: (req) => req.method !== 'POST' || req.path === '/logout',
-    message: { error: 'Terlalu banyak percobaan. Coba lagi dalam 15 menit.' },
-    standardHeaders: 'draft-7',
-    legacyHeaders: false,
-  })
+  limiter(
+    {
+      windowMs: 15 * 60 * 1000,
+      limit: 40,
+      skip: (req) => req.method !== 'POST' || req.path === '/logout',
+    },
+    'Terlalu banyak percobaan. Coba lagi dalam 15 menit.'
+  )
 );
 
 let databaseInitialization;
@@ -106,29 +117,6 @@ async function ensureDatabase() {
 }
 app.use('/api', (_req, _res, next) => ensureDatabase().then(() => next()).catch(next));
 
-const requireAuth = async (req, res, next) => {
-  const token = req.headers.authorization?.replace(/^Bearer\s+/i, '');
-  if (!token) return res.status(401).json({ error: 'Silakan masuk terlebih dahulu.' });
-  try {
-    const payload = jwt.verify(token, process.env.JWT_SECRET, { algorithms: ['HS256'] });
-    const user = await Account.findById(payload.sub);
-    if (
-      !user ||
-      user.status === 'suspended' ||
-      Number(payload.ver || 0) !== Number(user.tokenVersion || 0)
-    )
-      return res.status(401).json({ error: 'Sesi tidak valid.' });
-    req.user = {
-      id: user.id,
-      roles: user.roles,
-      activeRole: user.activeRole,
-      businessId: user.businessId || null,
-    };
-    next();
-  } catch {
-    return res.status(401).json({ error: 'Sesi berakhir, silakan masuk kembali.' });
-  }
-};
 const allow =
   (...roles) =>
   (req, res, next) =>
@@ -137,24 +125,18 @@ const allow =
       : res.status(403).json({ error: 'Peran akun tidak memiliki akses.' });
 if (io) {
   io.use(async (socket, next) => {
-    try {
-      const p = jwt.verify(socket.handshake.auth?.token || '', process.env.JWT_SECRET, {
-        algorithms: ['HS256'],
-      });
-      const user = await Account.findById(p.sub).select('tokenVersion status');
-      if (
-        !user ||
-        user.status === 'suspended' ||
-        Number(p.ver || 0) !== Number(user.tokenVersion || 0)
-      )
-        return next(new Error('unauthorized'));
-      socket.userId = p.sub;
-      next();
-    } catch {
-      next(new Error('unauthorized'));
-    }
+    const session = await findSession(socket.handshake.headers.cookie).catch(() => null);
+    if (!session) return next(new Error('unauthorized'));
+    socket.userId = session.user.id;
+    socket.secondsLeft = session.secondsLeft;
+    next();
   });
-  io.on('connection', (socket) => socket.join(`user:${socket.userId}`));
+  io.on('connection', (socket) => {
+    socket.join(`user:${socket.userId}`);
+    // Browser menyambung lagi dengan cookie terbaru selama sesinya masih berlaku.
+    const timer = setTimeout(() => socket.disconnect(true), socket.secondsLeft * 1000);
+    socket.on('disconnect', () => clearTimeout(timer));
+  });
 }
 for (const method of ['get', 'post', 'patch', 'put', 'delete']) {
   const register = app[method].bind(app);

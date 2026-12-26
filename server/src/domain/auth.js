@@ -4,6 +4,7 @@ import { z } from 'zod';
 import * as db from '../models.js';
 import { normalizeWhatsAppNumber } from './whatsapp.js';
 import { emailEnabled, sendEmail } from '../email.js';
+import { endSession, failuresByAccount, failuresByIp, resetByEmail, startSession } from '../security.js';
 const { Account, PasswordResetToken } = db;
 import {
   ROLES,
@@ -18,14 +19,9 @@ import {
 } from './shared.js';
 // Hash acak agar email yang tidak terdaftar memakan waktu login yang sama.
 const unknownUserHash = '$2a$12$yvxLm6zuL.FrDa.eYR3LF.pXaBYOyqB495bn8b5Frt/AJM1//EWk2';
-async function sessionOf(user) {
-  const jwt = await import('jsonwebtoken');
-  return {
-    token: jwt.default.sign({ sub: user.id, ver: user.tokenVersion || 0 }, process.env.JWT_SECRET, {
-      expiresIn: '7d',
-    }),
-    user: safe(user),
-  };
+function sendSession(res, user) {
+  startSession(res, user);
+  res.json({ user: safe(user) });
 }
 export function registerAuthRoutes(app, { requireAuth, allow }) {
   app.get('/api/health', (_req, res) =>
@@ -62,7 +58,7 @@ export function registerAuthRoutes(app, { requireAuth, allow }) {
     await audit(user.id, 'account.registered', 'Account', user.id);
     res.status(201).json({ user: safe(user) });
   });
-  app.post('/api/auth/login', async (req, res) => {
+  app.post('/api/auth/login', failuresByIp, failuresByAccount, async (req, res) => {
     const input = z
       .object({ email: z.string().email(), password: z.string().min(1).max(72) })
       .parse(req.body);
@@ -78,7 +74,7 @@ export function registerAuthRoutes(app, { requireAuth, allow }) {
       return res
         .status(403)
         .json({ error: 'Akun dinonaktifkan. Hubungi dukungan untuk informasi lebih lanjut.' });
-    res.json(await sessionOf(user));
+    sendSession(res, user);
   });
   app.post('/api/auth/demo-login', async (req, res) => {
     if (!isDemo()) return res.status(404).json({ error: 'Endpoint tidak ditemukan.' });
@@ -89,9 +85,9 @@ export function registerAuthRoutes(app, { requireAuth, allow }) {
     const user = await Account.findOne({ email: normalizedEmail });
     if (!user || user.status === 'suspended')
       return res.status(401).json({ error: 'Akun demo tidak ditemukan.' });
-    res.json(await sessionOf(user));
+    sendSession(res, user);
   });
-  app.post('/api/auth/password-reset', async (req, res) => {
+  app.post('/api/auth/password-reset', resetByEmail, async (req, res) => {
     const { email } = z.object({ email: z.string().email().max(180) }).parse(req.body);
     const account = await Account.findOne({ email: email.toLowerCase() }).select('_id email');
     if (account) {
@@ -117,7 +113,7 @@ export function registerAuthRoutes(app, { requireAuth, allow }) {
     }
     res.json({ message: 'Jika alamat tersebut terdaftar, instruksi reset telah dikirim.' });
   });
-  app.post('/api/auth/password-reset/confirm', async (req, res) => {
+  app.post('/api/auth/password-reset/confirm', failuresByIp, async (req, res) => {
     const input = z
       .object({
         email: z.string().email().max(180),
@@ -145,15 +141,17 @@ export function registerAuthRoutes(app, { requireAuth, allow }) {
       }
     );
     await PasswordResetToken.deleteMany({ userId: account.id, _id: { $ne: reset.id } });
+    disconnectUserSockets(account.id);
     res.json({ message: 'Kata sandi berhasil diperbarui. Silakan masuk kembali.' });
   });
   app.post('/api/auth/logout', requireAuth, async (req, res) => {
     await Account.updateOne({ _id: req.user.id }, { $inc: { tokenVersion: 1 } });
     disconnectUserSockets(req.user.id);
+    endSession(res);
     res.status(204).end();
   });
   // Ganti email atau kata sandi sendiri. Semua perangkat lain langsung keluar.
-  app.post('/api/auth/credentials', requireAuth, async (req, res) => {
+  app.post('/api/auth/credentials', failuresByIp, requireAuth, async (req, res) => {
     const input = z
       .object({
         current: z.string().min(1).max(72),
@@ -181,7 +179,7 @@ export function registerAuthRoutes(app, { requireAuth, allow }) {
     await PasswordResetToken.deleteMany({ userId: user.id });
     disconnectUserSockets(user.id);
     await audit(user.id, 'account.credentials.updated', 'Account', user.id);
-    res.json(await sessionOf(user));
+    sendSession(res, user);
   });
   app.get('/api/auth/me', requireAuth, async (req, res) =>
     res.json({ user: safe(await Account.findById(req.user.id)) })

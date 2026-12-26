@@ -171,7 +171,9 @@ export function pageFromHash() {
 
 export function readSession() {
   try {
-    return JSON.parse(localStorage.getItem('techcare-session') || 'null');
+    // Hanya data tampilan. Kunci sesinya ada di cookie yang tidak terbaca JavaScript.
+    const saved = JSON.parse(localStorage.getItem('techcare-session') || 'null');
+    return saved?.user ? { user: saved.user } : null;
   } catch {
     return null;
   }
