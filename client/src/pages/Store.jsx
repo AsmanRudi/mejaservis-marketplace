@@ -8,9 +8,11 @@ import { PhotoField, categoriesFor } from './Services.jsx';
 export function OwnerHome({ user, apiCall, services, orders, categories, onNavigate, onService }) {
   const store = useContext(StoreContext);
   const { data, error } = useLoad(apiCall, '/admin/overview');
+  const rent = useLoad(apiCall, '/rent').data;
   const owner = user.roles.includes('super_admin');
   const count = (status) => services.filter((s) => s.status === status).length;
   const waiting = services.filter((s) => s.status === 'requested');
+  const unpaid = rent?.invoices?.filter((i) => i.status === 'unpaid').length;
   const todo = [
     [orders.filter((o) => o.paymentStatus === 'pending' && o.transferReportedAt).length, 'transfer pembeli perlu diperiksa', 'payments'],
     [data?.openWarrantyClaims, 'klaim garansi baru', 'claims'],
@@ -56,8 +58,9 @@ export function OwnerHome({ user, apiCall, services, orders, categories, onNavig
           ['Penjualan barang', data && money(data.orderRevenue)],
         ]}
       />
-      {todo.length > 0 && (
+      {(todo.length > 0 || unpaid > 0) && (
         <Panel title="Perlu ditangani">
+          {unpaid > 0 && <Row title={`${unpaid} tagihan sewa belum dibayar`} onClick={() => onNavigate('rent')} />}
           {todo.map(([total, label, tab]) => (
             <Row key={tab} title={`${total} ${label}`} onClick={() => onNavigate('admin', tab)} />
           ))}

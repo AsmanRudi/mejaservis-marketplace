@@ -40,6 +40,7 @@ before(async () => {
     MONGO_URI: uri.href,
     JWT_SECRET: 'uji-'.repeat(12),
     SUPER_ADMIN_EMAIL: '',
+    PLATFORM: '1',
     WHATSAPP_ACCESS_TOKEN: '',
     OPENAI_API_KEY: '',
   });
@@ -694,4 +695,62 @@ test('hanya pemilik yang menambah karyawan dan mengatur ulang kata sandi', { ski
   assert.equal((await login('andi.baru@toko.test', 'milik-sendiri')).status, 200);
   await call(`/admin/users/${made.body.id}/status`, { as: 'root', method: 'PATCH', body: { status: 'suspended', reason: 'Sudah berhenti' } });
   assert.ok(!(await call('/services/technicians')).body.some((row) => row.userId === made.body.id));
+});
+
+test('sewa: daftar, aktifkan, tagih, bayar, dan hentikan toko', { skip }, async () => {
+  const { createDueInvoices, nextMonth } = await import('../src/domain/rent.js');
+  assert.equal(nextMonth('2027-01-31', 31), '2027-02-28');
+  assert.equal(nextMonth('2027-02-28', 31), '2027-03-31');
+  assert.equal(nextMonth('2026-12-26', 26), '2027-01-26');
+
+  const form = { storeName: 'Servis Uji', ownerName: 'Budi', phone: '0812 3456 7890', email: 'budi@uji.test', city: 'Padang' };
+  assert.equal((await call('/platform/signup', { method: 'POST', body: { ...form, status: 'active' } })).status, 400);
+  assert.equal((await call('/platform/signup', { method: 'POST', body: form })).status, 201);
+  assert.equal((await call('/platform/tenants', { as: 'admin' })).status, 403);
+  const panel = async () => (await call('/platform/tenants', { as: 'root' })).body;
+  const tenant = (await panel()).tenants[0];
+  assert.equal(tenant.status, 'new');
+
+  const activate = () =>
+    call(`/platform/tenants/${tenant._id}/activate`, { as: 'root', method: 'POST', body: { address: 'https://uji.test' } });
+  const { key } = (await activate()).body;
+  assert.equal((await activate()).status, 409);
+  await Promise.all([createDueInvoices(), createDueInvoices()]);
+  let { invoices, tenants } = await panel();
+  assert.equal(invoices.length, 1);
+  assert.equal(invoices[0].amount, 149000);
+  assert.ok(invoices[0].dueDate > invoices[0].periodStart);
+  assert.equal(tenants[0].keyHash, undefined);
+  // Tagihan bulan kedua terbit tujuh hari sebelum masa sewanya mulai.
+  await createDueInvoices(new Date(Date.parse(tenants[0].nextStart) - 8 * 864e5).toISOString().slice(0, 10));
+  assert.equal((await panel()).invoices.length, 1);
+  await createDueInvoices(new Date(Date.parse(tenants[0].nextStart) - 7 * 864e5).toISOString().slice(0, 10));
+  ({ invoices } = await panel());
+  assert.equal(invoices.length, 2);
+  assert.equal(invoices[0].dueDate, invoices[0].periodStart);
+
+  assert.equal((await call('/rent', { as: 'root' })).body.linked, false);
+  Object.assign(process.env, { RENT_URL: origin, RENT_KEY: 'salah' });
+  assert.equal((await call('/rent', { as: 'root' })).body.stale, true);
+  process.env.RENT_KEY = key;
+  try {
+    const first = (await call('/rent', { as: 'root' })).body.invoices.at(-1);
+    assert.equal((await call(`/rent/invoices/${first._id}/report`, { as: 'root', method: 'POST' })).body.invoices.at(-1).status, 'reported');
+    const settle = () => call(`/platform/invoices/${first._id}/status`, { as: 'root', method: 'POST', body: { status: 'paid' } });
+    assert.equal((await settle()).status, 204);
+    assert.equal((await settle()).status, 409);
+    assert.ok((await panel()).tenants[0].stats.staff > 0);
+
+    const setStatus = (status) => call(`/platform/tenants/${tenant._id}/status`, { as: 'root', method: 'POST', body: { status } });
+    await setStatus('suspended');
+    await call('/rent', { as: 'root' });
+    assert.equal((await call('/services', { as: 'customer', method: 'POST', body: ticket() })).status, 402);
+    assert.equal((await call('/services', { as: 'admin' })).status, 200);
+    await setStatus('active');
+    await call('/rent', { as: 'root' });
+    assert.equal((await call('/services', { as: 'customer', method: 'POST', body: ticket() })).status, 201);
+  } finally {
+    delete process.env.RENT_URL;
+    delete process.env.RENT_KEY;
+  }
 });

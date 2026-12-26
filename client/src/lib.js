@@ -157,6 +157,7 @@ const pages = [
   'intake',
   'tickets',
   'staff',
+  'rent',
   'warranty',
   'privacy',
   'terms',

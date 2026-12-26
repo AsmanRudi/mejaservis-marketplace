@@ -14,6 +14,7 @@ import { ZodError } from 'zod';
 import { registerRoutes, seedBase, setRealtime } from './domain.js';
 import { hasAnyRole, publicStore } from './domain/shared.js';
 import { Account } from './models.js';
+import { startRentJobs } from './domain/rent.js';
 import { storePage } from './store-page.js';
 
 const app = express();
@@ -231,6 +232,7 @@ if (!isVercel) {
     throw new Error('MONGO_URI belum diatur. Salin server/.env.example ke server/.env.');
   await mongoose.connect(process.env.MONGO_URI);
   await seedBase();
+  await startRentJobs();
   const port = Number(process.env.PORT || 4000);
   server.listen(port, () => console.log(`MejaServis API listening at http://localhost:${port}`));
 }

@@ -33,6 +33,8 @@ const loadStorePages = () => import('./pages/Store.jsx');
 const IntakePage = pick(loadStorePages, 'IntakePage');
 const TicketsPage = pick(loadStorePages, 'TicketsPage');
 const StaffPage = pick(loadStorePages, 'StaffPage');
+const SignupForm = pick(() => import('./pages/Platform.jsx'), 'SignupForm');
+const RentPage = pick(() => import('./pages/Platform.jsx'), 'RentPage');
 const AdminPage = pick(() => import('./pages/Admin.jsx'), 'AdminPage');
 
 const resetToken = window.location.hash.match(/^#reset=([a-f0-9]{64})$/)?.[1];
@@ -47,9 +49,12 @@ const gates = {
   intake: ['Terima servis', 'Masuk sebagai pemilik atau karyawan toko.'],
   tickets: ['Daftar servis', 'Masuk sebagai pemilik atau karyawan toko.'],
   staff: ['Karyawan', 'Masuk sebagai pemilik toko.'],
+  rent: ['Tagihan sewa', 'Masuk sebagai pemilik toko.'],
 };
-const roleNav = (role) =>
-  role === 'seller'
+const roleNav = (role, { platform, rentStatus } = {}) =>
+  platform
+    ? []
+    : role === 'seller'
     ? [['products', 'Produk saya'], ['orders', 'Pesanan']]
     : role.startsWith('technician')
       ? role === 'technician_internal'
@@ -65,6 +70,7 @@ const roleNav = (role) =>
               ['orders', 'Pesanan'],
               ['staff', 'Karyawan'],
               ['admin', 'Kelola toko'],
+              ...(rentStatus && role === 'super_admin' ? [['rent', 'Tagihan sewa']] : []),
             ]
           : [['services', 'Buat servis'], ['orders', 'Pesanan'], ['warranty', 'Garansi']];
 
@@ -90,7 +96,8 @@ function App() {
   const role = user?.activeRole || user?.roles?.find((r) => r !== 'customer') || 'customer';
   const store = meta?.store || {};
   const demo = meta?.mode === 'demo';
-  const landing = !user && !store.storeName && activePage === 'home';
+  const platform = Boolean(meta?.platform);
+  const landing = (platform || (!user && !store.storeName)) && activePage === 'home';
   const [section, setSection] = useState('');
   useEffect(() => {
     if (!landing) return;
@@ -284,8 +291,7 @@ function App() {
     ? []
     : [
         ['home', 'Beranda'],
-        ['services', 'Servis'],
-        ['marketplace', 'Belanja'],
+        ...(platform ? [] : [['services', 'Servis'], ['marketplace', 'Belanja']]),
       ];
   const sections = [
     ['simulasi', 'Simulasi'],
@@ -294,7 +300,7 @@ function App() {
     ['paket', 'Paket'],
     ['tanya', 'Tanya jawab'],
   ];
-  const subnav = user ? [['dashboard', 'Ringkasan'], ...roleNav(role)] : [];
+  const subnav = user ? [['dashboard', 'Ringkasan'], ...roleNav(role, meta || {})] : [];
   const navButton = ([id, label]) => (
     <button key={id} aria-current={activePage === id ? 'page' : undefined} onClick={() => go(id)}>
       {label}
@@ -312,7 +318,7 @@ function App() {
       {label}
     </button>
   );
-  const shared = { user, role, apiCall, notify, refresh, demo };
+  const shared = { user, role, apiCall, notify, refresh, demo, platform };
   const openService = (id) => setModal({ type: 'service', id });
   const openOrder = (order) => setModal({ type: 'order', order });
   const openProduct = (product) => setModal({ type: 'product', product });
@@ -338,7 +344,7 @@ function App() {
             />
           </div>
         )
-      ) : store.storeName || user ? (
+      ) : !landing ? (
         <StoreHome
           products={products}
           categories={categories}
@@ -349,7 +355,11 @@ function App() {
           onAdd={addToCart}
         />
       ) : (
-        <Landing onDemo={() => (demoAccounts.length ? login() : go('services'))} />
+        <Landing
+          price={meta.rentPrice}
+          onSignup={platform ? () => setModal({ type: 'signup' }) : undefined}
+          onDemo={() => (demoAccounts.length ? login() : go('services'))}
+        />
       ),
     services: () => (
       <ServicesPage
@@ -440,6 +450,7 @@ function App() {
         staffOnly
       ),
     staff: () => (isAdminRole(role) ? <StaffPage {...shared} /> : staffOnly),
+    rent: () => (role === 'super_admin' ? <RentPage {...shared} /> : staffOnly),
     warranty: () => <WarrantyPage {...shared} />,
   };
   const gate = !user && gates[activePage];
@@ -458,7 +469,7 @@ function App() {
             {landing ? sections.map(sectionButton) : links.map(navButton)}
           </nav>
           <div className="header-actions">
-            {!landing && (
+            {!landing && !platform && (
               <button className="icon-button" aria-label={`Keranjang, ${cartCount} barang`} onClick={() => go('cart')}>
                 <ShoppingCart size={23} />
                 {cartCount > 0 && <span className="count">{cartCount}</span>}
@@ -497,6 +508,16 @@ function App() {
           <div className="wrap">{subnav.map(navButton)}</div>
         </nav>
       )}
+      {user && ['suspended', 'ended'].includes(meta?.rentStatus) && (
+        <p className="notice" role="alert">
+          Toko dihentikan sementara, jadi data tidak dapat ditambah.{' '}
+          {role === 'super_admin' && (
+            <button className="link" onClick={() => go('rent')}>
+              Lihat tagihan sewa
+            </button>
+          )}
+        </p>
+      )}
       {!apiUp && meta && (
         <p className="notice" role="alert">
           Sambungan terputus.{' '}
@@ -524,8 +545,8 @@ function App() {
           </Suspense>
         </ErrorBoundary>
       </main>
-      <Footer onNavigate={go} sections={landing && sections.map(sectionButton)} />
-      {!landing && role === 'customer' && (
+      <Footer onNavigate={go} platform={platform} sections={landing && sections.map(sectionButton)} />
+      {!landing && !platform && role === 'customer' && (
         <AssistantChat
           open={assistantOpen}
           onOpen={() => setAssistantOpen(true)}
@@ -549,6 +570,7 @@ function App() {
                 onDemo={loginDemo}
               />
             )}
+            {modal.type === 'signup' && <SignupForm apiCall={apiCall} price={meta.rentPrice} onClose={closeModal} />}
             {modal.type === 'apply' && <ApplyModal {...shared} initialRole={modal.role} onClose={closeModal} />}
             {modal.type === 'service' && <ServiceDetail {...shared} id={modal.id} />}
             {modal.type === 'product' && (
@@ -594,9 +616,9 @@ function App() {
   );
 }
 
-function Footer({ onNavigate, sections }) {
+function Footer({ onNavigate, platform, sections }) {
   const links = [
-    ...(sections ? [] : [['services', 'Servis'], ['marketplace', 'Belanja']]),
+    ...(sections || platform ? [] : [['services', 'Servis'], ['marketplace', 'Belanja']]),
     ['contact', 'Kontak'],
     ['terms', 'Ketentuan layanan'],
     ['privacy', 'Kebijakan privasi'],

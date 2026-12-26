@@ -1,6 +1,6 @@
 import { Clock3, Mail, MapPin, MessageCircle } from 'lucide-react';
 import { useContext } from 'react';
-import { waLink } from '../lib.js';
+import { providerPhone, waLink } from '../lib.js';
 import { PageTitle, StoreContext } from '../ui.jsx';
 
 export function InfoPage({ page, policies = {} }) {
@@ -68,8 +68,10 @@ export function InfoPage({ page, policies = {} }) {
 }
 
 function Contact({ store, name }) {
+  // Situs MejaServis sendiri tidak punya profil toko.
+  const phone = store.contactPhone || (!store.storeName && providerPhone);
   const rows = [
-    [MessageCircle, 'WhatsApp', store.contactPhone, store.contactPhone && waLink(store.contactPhone)],
+    [MessageCircle, 'WhatsApp', phone, phone && waLink(phone)],
     [Mail, 'Email', store.contactEmail, `mailto:${store.contactEmail}`],
     [MapPin, 'Alamat', store.contactAddress],
     [Clock3, 'Jam buka', store.openHours],

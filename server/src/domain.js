@@ -13,6 +13,7 @@ import { registerMarketplaceRoutes } from './domain/marketplace.js';
 import { registerBusinessRoutes } from './domain/business.js';
 import { registerAdminRoutes } from './domain/admin.js';
 import { registerAssistantRoutes } from './domain/assistant.js';
+import { registerRentRoutes } from './domain/rent.js';
 import { registerWhatsAppRoutes } from './domain/whatsapp.js';
 export {
   ROLES,
@@ -213,6 +214,7 @@ async function grantConfiguredSuperAdmin() {
   }
 }
 export function registerRoutes(app, dependencies) {
+  registerRentRoutes(app, dependencies);
   registerAssistantRoutes(app);
   registerWhatsAppRoutes(app);
   registerAuthRoutes(app, dependencies);

@@ -62,6 +62,7 @@ const included = [
 ];
 const questions = [
   ['Apakah data toko saya tercampur dengan toko lain?', 'Tidak. Setiap toko memakai database sendiri, jadi data pelanggan dan catatan keuangan Anda terpisah.'],
+  ['Bagaimana membayar sewanya?', 'Tagihan terbit sendiri setiap bulan di menu Tagihan sewa. Anda transfer, lalu kami tandai lunas setelah uangnya masuk.'],
   ['Apakah pelanggan harus memasang aplikasi?', 'Tidak. Pelanggan membuka alamat toko Anda lewat browser di HP atau komputer.'],
   ['Bagaimana pelanggan membayar?', 'Servis dibayar tunai, transfer, atau QRIS toko Anda, lalu dicatat teknisi. Belanja produk dibayar dengan transfer ke rekening toko, lalu admin mengonfirmasi.'],
   ['Apakah bisa memakai nama dan logo toko sendiri?', 'Bisa. Nama, logo, alamat, jam buka, dan nomor WhatsApp diatur dari halaman admin.'],
@@ -140,12 +141,12 @@ function HeroScene() {
   );
 }
 
-export function Landing({ onDemo }) {
+export function Landing({ price, onSignup, onDemo }) {
   const wa = waLink(providerPhone, 'Halo, saya ingin memakai MejaServis untuk toko servis saya.');
   const goTo = (id) => document.getElementById(id).scrollIntoView({ behavior: 'smooth' });
   const demo = (className) => (
-    <button className={`btn btn-large ${className}`} onClick={onDemo}>
-      Lihat contoh toko
+    <button className={`btn btn-large ${className}`} onClick={onSignup || onDemo}>
+      {onSignup ? 'Daftarkan toko' : 'Lihat contoh toko'}
     </button>
   );
   const ask = (className) => (
@@ -182,11 +183,11 @@ export function Landing({ onDemo }) {
             <ClipboardList size={24} />
           </i>
           <span>
-            <b>Contoh toko</b>
-            Masuk sebagai admin, teknisi, atau pelanggan
+            <b>{onSignup ? 'Daftarkan toko' : 'Contoh toko'}</b>
+            {onSignup ? `${money(price)} per bulan untuk satu toko` : 'Masuk sebagai admin, teknisi, atau pelanggan'}
           </span>
-          <button className="btn btn-primary" onClick={onDemo}>
-            Buka contoh
+          <button className="btn btn-primary" onClick={onSignup || onDemo}>
+            {onSignup ? 'Daftar' : 'Buka contoh'}
           </button>
         </div>
         <div>
@@ -374,11 +375,11 @@ export function Landing({ onDemo }) {
             <div>
               <h3>MejaServis untuk satu toko servis</h3>
               <p>Semua fitur di halaman ini, dengan halaman servis dan toko online atas nama toko Anda.</p>
-              <strong>Rp149.000 per bulan</strong>
+              <strong>{money(price)} per bulan</strong>
               <p>
                 Harga untuk satu toko.
               </p>
-              {ask('btn-primary btn-full')}
+              {onSignup ? demo('btn-primary btn-full') : ask('btn-primary btn-full')}
             </div>
             <div className="plan-list">
               <b>Yang didapat toko Anda</b>
@@ -393,10 +394,10 @@ export function Landing({ onDemo }) {
           </div>
           <div className="trial">
             <div>
-              <h3>Coba dulu sebelum berlangganan</h3>
-              <p>Contoh toko berisi tiket, produk, dan laporan untuk dicoba.</p>
+              <h3>{onSignup ? 'Ada yang ingin ditanyakan dulu?' : 'Coba dulu sebelum berlangganan'}</h3>
+              <p>{onSignup ? 'Tanyakan kebutuhan toko Anda lewat WhatsApp.' : 'Contoh toko berisi tiket, produk, dan laporan untuk dicoba.'}</p>
             </div>
-            {demo('l-dark')}
+            {onSignup ? ask('l-dark') : demo('l-dark')}
           </div>
         </div>
       </section>
@@ -424,7 +425,7 @@ export function Landing({ onDemo }) {
         <div className="wrap">
           <img src="/mejaservis-mark.svg" alt="" />
           <h2>Coba dengan satu HP yang masuk hari ini</h2>
-          <p>Buka contoh toko sebagai admin, teknisi, atau pelanggan.</p>
+          <p>{onSignup ? 'Daftarkan toko Anda, lalu catat HP itu sebagai tiket pertama.' : 'Buka contoh toko sebagai admin, teknisi, atau pelanggan.'}</p>
           <div className="actions">
             {demo('l-dark')}
             {ask('l-white')}

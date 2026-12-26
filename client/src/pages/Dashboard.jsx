@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Bell, Package, Wrench } from 'lucide-react';
 import { attempt, date, dateTime, displayEmail, methods, money, roles } from '../lib.js';
 import { Empty, Field, Loading, OrderRow, PageTitle, Panel, Pill, Row, ServiceRow, Stats, ask, isAdminRole, useLoad } from '../ui.jsx';
+import { TenantsHome } from './Platform.jsx';
 import { OwnerHome } from './Store.jsx';
 import WhatsAppSettings from '../WhatsAppSettings.jsx';
 
@@ -9,7 +10,7 @@ const closed = ['delivered', 'cancelled'];
 const isOpen = (s) => !closed.includes(s.status);
 
 export function Dashboard(props) {
-  const { user, role, apiCall, notify, onUser, onSession, onApply, onLogout } = props;
+  const { user, role, platform, apiCall, notify, onUser, onSession, onApply, onLogout } = props;
   const technician = role.startsWith('technician');
   const View = technician
     ? TechnicianView
@@ -18,7 +19,9 @@ export function Dashboard(props) {
       : role === 'business'
         ? BusinessView
         : isAdminRole(role)
-          ? OwnerHome
+          ? platform
+            ? TenantsHome
+            : OwnerHome
           : CustomerView;
   const switchRole = (activeRole) =>
     attempt(notify, async () => {
@@ -54,7 +57,7 @@ export function Dashboard(props) {
     <div className="page">
       <PageTitle
         title={`Halo, ${user.name.split(' ')[0]}`}
-        description={`Anda masuk sebagai ${roles[role].toLowerCase()}.`}
+        description={platform && isAdminRole(role) ? 'Toko penyewa dan tagihan sewanya.' : `Anda masuk sebagai ${roles[role].toLowerCase()}.`}
       />
       <View {...props} key={role} />
       {role === 'seller' && <PayoutPanel {...props} />}

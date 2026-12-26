@@ -1562,6 +1562,13 @@ p > svg {
     display: block;
   }
 }
+.secret {
+  padding: 1rem;
+  border-radius: var(--radius);
+  background: var(--tint);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .receipt {
   display: none;
 }

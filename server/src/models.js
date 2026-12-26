@@ -140,3 +140,10 @@ export const ReturnRequest =
   mongoose.models.ReturnRequest || model('ReturnRequest', returnRequestSchema);
 
 export const Config = modelOf('Config');
+// Hanya terisi di situs MejaServis: toko penyewa dan tagihan sewanya.
+export const Tenant = modelOf('Tenant', { keyHash: 1 }, { status: 1, nextStart: 1 });
+export const RentInvoice = modelOf(
+  'RentInvoice',
+  [{ tenantId: 1, periodStart: 1 }, { unique: true }],
+  { status: 1 }
+);
