@@ -7,6 +7,7 @@ import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { Server as SocketServer } from 'socket.io';
 import { ZodError } from 'zod';
 import { registerRoutes, seedBase, setRealtime } from './domain.js';
@@ -155,8 +156,11 @@ app.use('/api', (req, res) =>
   res.status(404).json({ error: 'Endpoint API tidak ditemukan.', requestId: req.requestId })
 );
 // Satu proses per toko dapat sekaligus menyajikan situsnya: isi CLIENT_DIST dengan folder client/dist.
-if (process.env.CLIENT_DIST) {
-  const dist = path.resolve(process.env.CLIENT_DIST);
+// Di Vercel, buildCommand di vercel.json menaruh hasil build web di server/public.
+const clientDist =
+  process.env.CLIENT_DIST || (isVercel && fileURLToPath(new URL('../public', import.meta.url)));
+if (clientDist) {
+  const dist = path.resolve(clientDist);
   app.get(['/', '/index.html'], async (_req, res, next) => {
     // Database putus: kirim halaman bawaan agar pengunjung tetap melihat pesan gangguan.
     if (mongoose.connection.readyState !== 1) return next();
