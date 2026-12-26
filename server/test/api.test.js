@@ -816,7 +816,15 @@ test('sewa: daftar, aktifkan, tagih, bayar, dan hentikan toko', { skip }, async 
   assert.equal(invoices[0].dueDate, invoices[0].periodStart);
 
   assert.equal((await call('/rent', { as: 'root' })).body.linked, false);
+  const { PLATFORM } = process.env;
+  delete process.env.PLATFORM;
+  for (const [url, shown] of [['', null], ['javascript:alert(1)', null], ['https://contoh.id/', 'https://contoh.id']]) {
+    process.env.RENT_URL = url;
+    assert.equal((await call('/meta')).body.providerUrl, shown);
+  }
+  process.env.PLATFORM = PLATFORM;
   Object.assign(process.env, { RENT_URL: origin, RENT_KEY: 'salah' });
+  assert.equal((await call('/meta')).body.providerUrl, null);
   assert.equal((await call('/rent', { as: 'root' })).body.stale, true);
   process.env.RENT_KEY = key;
   try {

@@ -1,4 +1,4 @@
-import { isPlatform, rentPrice, rentStatus } from './rent.js';
+import { isPlatform, providerUrl, rentPrice, rentStatus } from './rent.js';
 import { createHash, randomBytes } from 'node:crypto';
 import { z } from 'zod';
 import * as db from '../models.js';
@@ -226,6 +226,7 @@ export function registerAuthRoutes(app, { requireAuth, allow }) {
       platform: isPlatform(),
       rentStatus: rentStatus(),
       rentPrice: await rentPrice(),
+      providerUrl: providerUrl(),
       policies: await publicPolicies(),
       passwordReset: emailEnabled() || (isDemo() && process.env.PASSWORD_RESET_DEMO === 'true'),
       roles: ROLES,

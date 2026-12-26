@@ -23,6 +23,11 @@ export function nextMonth(day, anchor) {
 
 const defaults = { price: 149000, invoiceDays: 7, bankName: '', bankAccountNumber: '', bankAccountHolder: '' };
 const settings = async () => ({ ...defaults, ...(await Config.findOne({ key: 'rent' }).lean())?.value });
+// Alamat situs MejaServis untuk iklan di kaki halaman toko.
+export const providerUrl = () =>
+  !isPlatform() && /^https?:\/\//.test(process.env.RENT_URL || '')
+    ? process.env.RENT_URL.replace(/\/+$/, '')
+    : null;
 export const rentPrice = async () => (await settings()).price;
 const rupiah = (value) => `Rp${value.toLocaleString('id-ID')}`;
 

@@ -205,6 +205,12 @@ function App() {
     if (resetToken) window.history.replaceState(null, '', '#home');
   }, []);
   useEffect(() => {
+    // Iklan di halaman toko penyewa mengarah ke #daftar.
+    if (!platform || window.location.hash !== '#daftar') return;
+    window.history.replaceState(null, '', '#home');
+    setModal({ type: 'signup' });
+  }, [platform]);
+  useEffect(() => {
     document.title = store.storeName || 'MejaServis untuk toko servis HP dan laptop';
   }, [store.storeName]);
   useEffect(() => {
@@ -575,7 +581,7 @@ function App() {
           </Suspense>
         </ErrorBoundary>
       </main>
-      <Footer onNavigate={go} platform={platform} sections={landing && sections.map(sectionButton)} />
+      <Footer onNavigate={go} platform={platform} providerUrl={role === 'customer' ? meta?.providerUrl : null} sections={landing && sections.map(sectionButton)} />
       {!landing && !platform && role === 'customer' && (
         <AssistantChat
           open={assistantOpen}
@@ -646,7 +652,7 @@ function App() {
   );
 }
 
-function Footer({ onNavigate, platform, sections }) {
+function Footer({ onNavigate, platform, providerUrl, sections }) {
   const links = [
     ...(sections || platform ? [] : [['services', 'Servis'], ['marketplace', 'Belanja']]),
     ['contact', 'Kontak'],
@@ -674,6 +680,24 @@ function Footer({ onNavigate, platform, sections }) {
             </button>
           ))}
         </nav>
+        {!sections && !platform && (
+          <div className="provider">
+            <p>
+              <img src="/mejaservis-mark.svg" alt="" />
+              <span>
+                Didukung oleh <b>MejaServis</b>
+              </span>
+            </p>
+            {providerUrl && (
+              <p>
+                Mau punya web untuk toko servis HP dan aksesoris?{' '}
+                <a href={`${providerUrl}/#daftar`} target="_blank" rel="noopener">
+                  Buat toko Anda
+                </a>
+              </p>
+            )}
+          </div>
+        )}
         <small>MejaServis, dibuat oleh Rudi Asman Salim</small>
       </div>
     </footer>
