@@ -8,5 +8,8 @@
     "src/index.js": {
       "includeFiles": "public/**"
     }
+  },
+  "env": {
+    "PLATFORM": "1"
   }
 }
