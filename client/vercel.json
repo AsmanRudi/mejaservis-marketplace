@@ -1,10 +1,13 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
-  "redirects": [
+  "framework": null,
+  "installCommand": "",
+  "buildCommand": "mkdir -p dist && touch dist/.keep",
+  "outputDirectory": "dist",
+  "rewrites": [
     {
       "source": "/(.*)",
-      "destination": "https://mejaservis-api.vercel.app/$1",
-      "permanent": false
+      "destination": "https://mejaservis-api.vercel.app/$1"
     }
   ]
 }
