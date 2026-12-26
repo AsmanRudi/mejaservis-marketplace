@@ -2,6 +2,7 @@ import { useContext } from 'react';
 import { ArrowRight, MessageCircle, Wrench } from 'lucide-react';
 import { deviceTypes, money, waLink } from '../lib.js';
 import { ProductCard } from './Shop.jsx';
+import { BenchScene } from '../BenchScene.jsx';
 import { StoreContext } from '../ui.jsx';
 
 export function StoreHome({ products, categories, technicians, onStart, onShop, onProduct, onAdd }) {
@@ -9,22 +10,22 @@ export function StoreHome({ products, categories, technicians, onStart, onShop, 
   return (
     <>
       <section className="hero">
-        <div className="wrap hero-copy">
-          <h1>Servis HP dan laptop, biayanya Anda setujui dulu.</h1>
-          <p>
-            Ceritakan kerusakannya. Teknisi {store.storeName || 'kami'} memeriksa dan mengirim rincian biaya.
-            Perbaikan baru dimulai setelah Anda setuju.
-          </p>
-          <div className="actions">
-            <button className="btn btn-gold btn-large" onClick={onStart}>
-              Buat permintaan servis <ArrowRight size={20} />
-            </button>
-            {store.contactPhone && (
-              <a className="btn btn-large btn-on-dark" href={waLink(store.contactPhone)}>
-                <MessageCircle size={20} /> Tanya lewat WhatsApp
-              </a>
-            )}
+        <div className="wrap hero-grid">
+          <div className="hero-copy">
+            <h1>Servis HP dan laptop</h1>
+            <p>Ceritakan rusaknya, setujui biayanya, baru kami perbaiki.</p>
+            <div className="actions">
+              <button className="btn btn-gold btn-large" onClick={onStart}>
+                Buat permintaan servis <ArrowRight size={20} />
+              </button>
+              {store.contactPhone && (
+                <a className="btn btn-large btn-on-dark" href={waLink(store.contactPhone)}>
+                  <MessageCircle size={20} /> Tanya lewat WhatsApp
+                </a>
+              )}
+            </div>
           </div>
+          <BenchScene />
         </div>
       </section>
       {categories.length > 0 && (
