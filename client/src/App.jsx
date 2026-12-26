@@ -162,6 +162,12 @@ function App() {
     document.title = store.storeName || 'MejaServis untuk toko servis HP dan laptop';
   }, [store.storeName]);
   useEffect(() => {
+    if (!store.logoVersion) return;
+    const icon = document.querySelector('link[rel=icon]');
+    icon.removeAttribute('type');
+    icon.href = `${API}/store/logo?v=${store.logoVersion}`;
+  }, [store.logoVersion]);
+  useEffect(() => {
     if (!session?.token) return;
     // Bila API satu alamat dengan web, Socket.IO juga ada di alamat itu.
     const realtimeUrl =

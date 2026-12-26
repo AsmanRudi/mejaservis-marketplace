@@ -1,10 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
 import { ArrowRight, Bot, ChevronDown, Send, ShieldCheck, Sparkles } from 'lucide-react';
 import { API } from './lib.js';
+import { StoreContext } from './ui.jsx';
 
 const quickPrompts = ['HP tidak bisa dicas', 'Layar HP retak', 'Laptop cepat panas'];
 
 export default function AssistantChat({ open, onOpen, onClose, onStartService }) {
+  const { storeName } = useContext(StoreContext);
+  const title = `Asisten ${storeName || 'MejaServis'}`;
   const [mode, setMode] = useState('demo');
   const [messages, setMessages] = useState([
     {
@@ -73,14 +76,14 @@ export default function AssistantChat({ open, onOpen, onClose, onStartService })
         <button
           className="assistant-launcher"
           onClick={onOpen}
-          aria-label="Buka asisten MejaServis"
+          aria-label={`Buka ${title}`}
           aria-expanded={open}
           aria-controls="mejaservis-assistant"
         >
           <span className="assistant-launch-icon">
             <Sparkles size={20} />
           </span>
-          <b>Tanya Meja</b>
+          <b>{storeName ? 'Tanya asisten' : 'Tanya Meja'}</b>
         </button>
       )}
       {open && (
@@ -89,7 +92,7 @@ export default function AssistantChat({ open, onOpen, onClose, onStartService })
           className="assistant-panel"
           role="dialog"
           aria-modal="false"
-          aria-label="Asisten MejaServis"
+          aria-label={title}
           aria-live="polite"
         >
           <header className="assistant-header">
@@ -97,9 +100,9 @@ export default function AssistantChat({ open, onOpen, onClose, onStartService })
               <Bot size={20} />
             </span>
             <span className="assistant-heading">
-              <b>Asisten MejaServis</b>
+              <b>{title}</b>
               <small>
-                <i /> {mode === 'ai' ? 'AI aktif · Analisis awal' : 'Mode demo · Analisis contoh'}
+                <i /> {mode === 'ai' ? 'AI aktif · Analisis awal' : 'Jawaban otomatis'}
               </small>
             </span>
             <button className="assistant-close" onClick={onClose} aria-label="Tutup asisten">

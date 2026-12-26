@@ -6,13 +6,15 @@ import rateLimit from 'express-rate-limit';
 import mongoose from 'mongoose';
 import { createServer } from 'node:http';
 import { randomUUID } from 'node:crypto';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { Server as SocketServer } from 'socket.io';
 import jwt from 'jsonwebtoken';
 import { ZodError } from 'zod';
 import { registerRoutes, seedBase, setRealtime } from './domain.js';
-import { hasAnyRole } from './domain/shared.js';
+import { hasAnyRole, publicStore } from './domain/shared.js';
 import { Account } from './models.js';
+import { storePage } from './store-page.js';
 
 const app = express();
 const isVercel = process.env.VERCEL === '1' || Boolean(process.env.VERCEL_ENV);
@@ -168,7 +170,16 @@ app.use('/api', (req, res) =>
   res.status(404).json({ error: 'Endpoint API tidak ditemukan.', requestId: req.requestId })
 );
 // Satu proses per toko dapat sekaligus menyajikan situsnya: isi CLIENT_DIST dengan folder client/dist.
-if (process.env.CLIENT_DIST) app.use(express.static(path.resolve(process.env.CLIENT_DIST)));
+if (process.env.CLIENT_DIST) {
+  const dist = path.resolve(process.env.CLIENT_DIST);
+  app.get(['/', '/index.html'], async (_req, res, next) => {
+    // Database putus: kirim halaman bawaan agar pengunjung tetap melihat pesan gangguan.
+    if (mongoose.connection.readyState !== 1) return next();
+    const html = await readFile(path.join(dist, 'index.html'), 'utf8');
+    res.set('Cache-Control', 'no-cache').type('html').send(storePage(html, await publicStore()));
+  });
+  app.use(express.static(dist));
+}
 app.use((err, req, res, _next) => {
   const inputError =
     err instanceof ZodError || err.type === 'entity.parse.failed' || err.name === 'CastError';

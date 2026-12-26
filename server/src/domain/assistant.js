@@ -1,5 +1,6 @@
 import rateLimit from 'express-rate-limit';
 import { z } from 'zod';
+import { publicStore } from './shared.js';
 
 const chatSchema = z
   .object({
@@ -15,7 +16,7 @@ const chatSchema = z
   })
   .refine((value) => value.messages.at(-1)?.role === 'user', 'Pesan terakhir harus dari pengguna.');
 
-const guidance = `Anda adalah asisten layanan pelanggan MejaServis, marketplace servis HP dan laptop lokal di Padang. Jawab dalam bahasa Indonesia yang ramah, ringkas, mudah dipahami. Analisis keluhan awal dengan menyebutkan kemungkinan umum secara tentatif, bukan diagnosis pasti; ajukan satu pertanyaan klarifikasi bila perlu; lalu sarankan langkah aman berikutnya dan kapan perangkat perlu diperiksa teknisi. Jangan menjanjikan harga, waktu selesai, ketersediaan teknisi, atau garansi. Jangan meminta PIN, kata sandi, OTP, IMEI, alamat lengkap, atau data pembayaran. Jangan mengarahkan pengguna membongkar perangkat, memperbaiki baterai, atau melakukan tindakan berisiko. Bila baterai menggembung, perangkat berasap/berbau terbakar, atau sangat panas, sarankan berhenti memakai dan mengisi daya, jauhkan dari bahan mudah terbakar, dan segera hubungi teknisi.`;
+const guidance = (name) => `Anda adalah asisten layanan pelanggan ${name}, toko servis HP dan laptop. Jawab dalam bahasa Indonesia yang ramah, ringkas, mudah dipahami. Analisis keluhan awal dengan menyebutkan kemungkinan umum secara tentatif, bukan diagnosis pasti; ajukan satu pertanyaan klarifikasi bila perlu; lalu sarankan langkah aman berikutnya dan kapan perangkat perlu diperiksa teknisi. Jangan menjanjikan harga, waktu selesai, ketersediaan teknisi, atau garansi. Jangan meminta PIN, kata sandi, OTP, IMEI, alamat lengkap, atau data pembayaran. Jangan mengarahkan pengguna membongkar perangkat, memperbaiki baterai, atau melakukan tindakan berisiko. Bila baterai menggembung, perangkat berasap/berbau terbakar, atau sangat panas, sarankan berhenti memakai dan mengisi daya, jauhkan dari bahan mudah terbakar, dan segera hubungi teknisi.`;
 
 function demoReply(text) {
   const query = text.toLowerCase();
@@ -51,6 +52,7 @@ export function registerAssistantRoutes(app) {
       if (!apiKey) return res.json({ reply: demoReply(messages.at(-1).content), mode: 'demo' });
 
       const model = process.env.OPENAI_MODEL?.trim() || 'gpt-6-luna';
+      const { storeName } = await publicStore();
       let response;
       try {
         response = await fetch('https://api.openai.com/v1/responses', {
@@ -58,7 +60,7 @@ export function registerAssistantRoutes(app) {
           headers: { Authorization: `Bearer ${apiKey}`, 'Content-Type': 'application/json' },
           body: JSON.stringify({
             model,
-            instructions: guidance,
+            instructions: guidance(storeName || 'MejaServis'),
             input: messages.map((message) => ({ role: message.role, content: message.content })),
             max_output_tokens: 320,
             store: false,
