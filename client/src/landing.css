@@ -1148,9 +1148,15 @@ body:has(.landing) .brand img {
   padding: 1.15rem 1rem;
   text-align: center;
 }
+.versus td,
+.versus thead th {
+  padding-inline: 1.5rem;
+  text-align: left;
+}
 .versus td span {
-  display: inline-flex;
-  gap: 0.5rem;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
 }
 .versus svg {
   display: block;
@@ -1160,7 +1166,7 @@ body:has(.landing) .brand img {
   color: var(--gold);
 }
 .versus tr > :first-child {
-  padding-left: 1.75rem;
+  padding-left: 1.5rem;
   text-align: left;
 }
 .versus tbody > tr > * {
@@ -1564,7 +1570,7 @@ body:has(.landing) .site-footer small {
     display: none;
   }
   .versus tbody > tr > * {
-    padding: 0.7rem 1.25rem;
+    padding: 0.7rem 1.5rem;
     border: 0;
     text-align: left;
   }
