@@ -273,13 +273,13 @@ export function Row({ icon: Icon, title, text, note, children, onClick }) {
 
 export const deviceName = (row) => [row.device?.brand, row.device?.model].filter(Boolean).join(' ');
 
-export function ServiceRow({ service: s, onClick }) {
+export function ServiceRow({ service: s, showCustomer, onClick }) {
   return (
     <Row
       icon={s.device?.type === 'Laptop' ? Laptop : Smartphone}
       title={deviceName(s)}
       text={`${s.category}, ${methods[s.method]?.toLowerCase()}`}
-      note={date(s.updatedAt || s.createdAt)}
+      note={[showCustomer && s.customer?.name, showCustomer && `tiket ${shortId(s._id)}`, date(s.updatedAt || s.createdAt)].filter(Boolean).join(', ')}
       onClick={onClick}
     >
       <Pill status={s.status} />

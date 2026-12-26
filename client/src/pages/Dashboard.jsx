@@ -2,13 +2,14 @@ import { useEffect, useState } from 'react';
 import { Bell, Package, Wrench } from 'lucide-react';
 import { attempt, date, dateTime, displayEmail, methods, money, roles } from '../lib.js';
 import { Empty, Field, Loading, OrderRow, PageTitle, Panel, Pill, Row, ServiceRow, Stats, ask, isAdminRole, useLoad } from '../ui.jsx';
+import { OwnerHome } from './Store.jsx';
 import WhatsAppSettings from '../WhatsAppSettings.jsx';
 
 const closed = ['delivered', 'cancelled'];
 const isOpen = (s) => !closed.includes(s.status);
 
 export function Dashboard(props) {
-  const { user, role, apiCall, notify, onUser, onApply, onLogout } = props;
+  const { user, role, apiCall, notify, onUser, onSession, onApply, onLogout } = props;
   const technician = role.startsWith('technician');
   const View = technician
     ? TechnicianView
@@ -17,12 +18,38 @@ export function Dashboard(props) {
       : role === 'business'
         ? BusinessView
         : isAdminRole(role)
-          ? AdminView
+          ? OwnerHome
           : CustomerView;
   const switchRole = (activeRole) =>
     attempt(notify, async () => {
       onUser((await apiCall('/auth/profile', { method: 'PATCH', body: { activeRole } })).user);
     });
+  async function rename() {
+    const values = await ask({ title: 'Ubah nama', fields: [{ name: 'name', label: 'Nama', value: user.name, minLength: 2, maxLength: 80, required: true }] });
+    if (values)
+      attempt(notify, async () => onUser((await apiCall('/auth/profile', { method: 'PATCH', body: values })).user), 'Nama disimpan.');
+  }
+  async function changeCredentials(what) {
+    const values = await ask({
+      title: what === 'email' ? 'Ganti email' : 'Ganti kata sandi',
+      text: 'Perangkat lain yang memakai akun ini akan keluar.',
+      fields: [
+        what === 'email'
+          ? { name: 'email', label: 'Email baru', type: 'email', maxLength: 180, autoComplete: 'email', required: true }
+          : { name: 'password', label: 'Kata sandi baru, minimal 8 karakter', type: 'password', minLength: 8, maxLength: 72, autoComplete: 'new-password', required: true },
+        ...(what === 'email' ? [] : [{ name: 'repeat', label: 'Ulangi kata sandi baru', type: 'password', maxLength: 72, autoComplete: 'new-password', required: true }]),
+        { name: 'current', label: 'Kata sandi saat ini', type: 'password', maxLength: 72, autoComplete: 'current-password', required: true },
+      ],
+    });
+    if (!values) return;
+    const { repeat, ...body } = values;
+    if (what === 'password' && repeat !== body.password) return notify('Ulangan kata sandi tidak sama. Coba lagi.');
+    attempt(
+      notify,
+      async () => onSession(await apiCall('/auth/credentials', { method: 'POST', body })),
+      what === 'email' ? 'Email diganti. Pakai email baru saat masuk.' : 'Kata sandi diganti.'
+    );
+  }
   return (
     <div className="page">
       <PageTitle
@@ -42,6 +69,17 @@ export function Dashboard(props) {
             <dd>{displayEmail(user.email)}</dd>
           </div>
         </dl>
+        <div className="actions">
+          <button className="btn" onClick={rename}>
+            Ubah nama
+          </button>
+          <button className="btn" onClick={() => changeCredentials('email')}>
+            Ganti email
+          </button>
+          <button className="btn" onClick={() => changeCredentials('password')}>
+            Ganti kata sandi
+          </button>
+        </div>
         {user.roles.length > 1 && (
           <Field
             label="Tampilkan ruang kerja sebagai"
@@ -52,9 +90,11 @@ export function Dashboard(props) {
         )}
         <WhatsAppSettings user={user} apiCall={apiCall} notify={notify} onSaved={onUser} />
         <div className="actions">
-          <button className="btn" onClick={onApply}>
-            Ajukan peran lain
-          </button>
+          {!isAdminRole(role) && (
+            <button className="btn" onClick={onApply}>
+              Ajukan peran lain
+            </button>
+          )}
           <button className="btn" onClick={onLogout}>
             Keluar
           </button>
@@ -245,30 +285,6 @@ function BusinessView({ services, loading, onNavigate, onService }) {
           ) : (
             <Empty title="Belum ada servis" text="Buat satu permintaan untuk sampai 25 perangkat." action="Buat permintaan servis" onAction={() => onNavigate('services')} />
           ))}
-      </Panel>
-    </>
-  );
-}
-
-function AdminView({ apiCall, services, onNavigate, onService }) {
-  const { data, error } = useLoad(apiCall, '/admin/overview');
-  const waiting = services.filter((s) => s.status === 'requested');
-  return (
-    <>
-      {error && <p className="error">{error}</p>}
-      <Stats
-        items={[
-          ['Pendapatan servis', data && money(data.serviceRevenue)],
-          ['Penjualan produk', data && money(data.orderRevenue)],
-          ['Pengajuan peran', data?.pendingApplications],
-          ['Sengketa terbuka', data?.openDisputes],
-        ]}
-      />
-      <Panel title="Servis baru" action="Buka operasional" onAction={() => onNavigate('admin')}>
-        {waiting.slice(0, 8).map((s) => (
-          <ServiceRow key={s._id} service={s} onClick={() => onService(s._id)} />
-        ))}
-        {!waiting.length && <Empty icon={Wrench} title="Semua permintaan sudah ditangani" text="Permintaan baru muncul di sini." />}
       </Panel>
     </>
   );

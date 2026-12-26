@@ -1,9 +1,10 @@
 import { useState } from 'react';
 import { Box, Plus } from 'lucide-react';
 import { attempt, compressPhoto, money } from '../lib.js';
-import { Empty, Field, List, Modal, PageTitle, Pill, ProductPhoto, ask, useLoad } from '../ui.jsx';
+import { Empty, Field, List, Modal, PageTitle, Pill, ProductPhoto, ask, isAdminRole, useLoad } from '../ui.jsx';
 
-export function SellerProducts({ apiCall, refresh, notify, demo }) {
+export function SellerProducts({ role, apiCall, refresh, notify, demo }) {
+  const shop = isAdminRole(role);
   const source = useLoad(apiCall, '/seller/products');
   const [editing, setEditing] = useState(null);
   const changed = () => Promise.all([source.reload(), refresh()]);
@@ -19,10 +20,31 @@ export function SellerProducts({ apiCall, refresh, notify, demo }) {
       active ? 'Produk ditampilkan.' : 'Produk disembunyikan.'
     );
   }
+  async function sell(p) {
+    const values = await ask({
+      title: `Jual ${p.name}`,
+      text: `Untuk pembeli yang datang ke toko. Harga ${money(p.price)}, stok ${p.stock}.`,
+      fields: [
+        { name: 'quantity', label: 'Jumlah', type: 'number', min: 1, max: p.stock, value: 1, required: true },
+        { name: 'method', label: 'Dibayar lewat', value: 'cash', options: { cash: 'Tunai', transfer: 'Transfer', qris: 'QRIS' } },
+        { name: 'buyerName', label: 'Nama pembeli (boleh dikosongkan)', maxLength: 80 },
+      ],
+      confirm: 'Catat penjualan',
+    });
+    if (values)
+      await attempt(
+        notify,
+        async () => {
+          await apiCall(`/products/${p._id}/sale`, { method: 'POST', body: { ...values, quantity: Number(values.quantity) } });
+          await changed();
+        },
+        'Penjualan dicatat dan stok berkurang.'
+      );
+  }
   return (
     <div className="page">
       <PageTitle
-        title="Produk saya"
+        title={shop ? 'Barang jualan' : 'Produk saya'}
         description="Harga, stok, foto, dan ongkir yang dilihat pembeli."
         action={
           <button className="btn btn-primary" onClick={() => setEditing({})}>
@@ -43,6 +65,11 @@ export function SellerProducts({ apiCall, refresh, notify, demo }) {
             </span>
             <span className="row-side">
               <Pill status={p.active ? 'active' : 'inactive'}>{p.active ? 'Tampil' : 'Disembunyikan'}</Pill>
+              {shop && p.stock > 0 && (
+                <button className="link" onClick={() => sell(p)}>
+                  Jual di toko
+                </button>
+              )}
               <button className="link" onClick={() => setEditing(p)}>
                 Ubah
               </button>

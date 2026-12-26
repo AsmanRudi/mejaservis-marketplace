@@ -2,7 +2,7 @@ import { createHmac, timingSafeEqual } from 'node:crypto';
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import * as db from '../models.js';
-const { SellerProfile, Product, Cart, Order, Shipment, ProductReview, ReturnRequest, Config, Payment } = db;
+const { Account, SellerProfile, Product, Cart, Order, Shipment, ProductReview, ReturnRequest, Config, Payment } = db;
 import { decodePhoto, photoUrl, savePhoto } from '../storage.js';
 import {
   money,
@@ -11,6 +11,7 @@ import {
   shippingAdapter,
   createPayment,
   settlePayment,
+  isAdmin,
   isDemo,
   isValidServiceImage,
   notifyAdmins,
@@ -28,7 +29,12 @@ const withoutPhoto = (product) => {
   const { photo: _photo, ...rest } = product.toObject();
   return rest;
 };
-const isAdmin = (user) => user.roles.some((role) => ['admin', 'super_admin'].includes(role));
+// Barang yang dikelola pemilik atau admin selalu tercatat atas nama pemilik toko.
+async function sellerIdOf(user) {
+  if (!isAdmin(user)) return user.id;
+  const owner = await Account.findOne({ roles: 'super_admin' }).sort({ createdAt: 1 }).select('_id');
+  return owner?.id || user.id;
+}
 async function announcePaid(order, text) {
   await notify(order.userId, 'order.paid', text);
   await Promise.all(
@@ -41,6 +47,7 @@ async function announcePaid(order, text) {
     )
   );
 }
+const sellers = ['seller', 'admin', 'super_admin'];
 export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
   app.post('/api/shipping/quote', async (req, res) => {
     if (!isDemo())
@@ -81,7 +88,7 @@ export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
     // Alamat foto memuat versi, jadi aman disimpan lama oleh browser.
     res.set('Cache-Control', 'public, max-age=31536000, immutable').type(type).send(bytes);
   });
-  app.post('/api/products', requireAuth, allow('seller'), async (req, res) => {
+  app.post('/api/products', requireAuth, allow(...sellers), async (req, res) => {
     const b = z
       .object({
         name: z.string().min(3).max(120),
@@ -112,28 +119,28 @@ export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
       return res
         .status(400)
         .json({ error: 'Pengiriman manual membutuhkan kurir dan ongkir yang ditampilkan.' });
-    const seller = await SellerProfile.findOne({ userId: req.user.id, verified: true });
-    if (!seller) return res.status(403).json({ error: 'Toko terverifikasi diperlukan.' });
+    if (!isAdmin(req.user) && !(await SellerProfile.exists({ userId: req.user.id, verified: true })))
+      return res.status(403).json({ error: 'Toko terverifikasi diperlukan.' });
     const product = await Product.create({
       ...b,
       ...(b.photo ? { photo: await savePhoto(b.photo, 'produk'), photoVersion: Date.now() } : {}),
       sku: `SKU-${Date.now()}-${Math.floor(Math.random() * 9999)}`,
-      sellerId: req.user.id,
+      sellerId: await sellerIdOf(req.user),
       active: true,
     });
     await audit(req.user.id, 'product.created', 'Product', product.id);
     res.status(201).json(withoutPhoto(product));
   });
-  app.get('/api/seller/products', requireAuth, allow('seller'), async (req, res) =>
-    res.json(await Product.find({ sellerId: req.user.id }).select('-photo').sort({ createdAt: -1 }))
+  app.get('/api/seller/products', requireAuth, allow(...sellers), async (req, res) =>
+    res.json(await Product.find({ sellerId: await sellerIdOf(req.user) }).select('-photo').sort({ createdAt: -1 }))
   );
   app.get('/api/seller/profile', requireAuth, allow('seller'), async (req, res) => {
     const profile = await SellerProfile.findOne({ userId: req.user.id });
     if (!profile) return res.status(404).json({ error: 'Profil seller tidak ditemukan.' });
     res.json(profile);
   });
-  app.patch('/api/products/:id', requireAuth, allow('seller'), async (req, res) => {
-    const p = await Product.findOne({ _id: req.params.id, sellerId: req.user.id });
+  app.patch('/api/products/:id', requireAuth, allow(...sellers), async (req, res) => {
+    const p = await Product.findOne({ _id: req.params.id, sellerId: await sellerIdOf(req.user) });
     if (!p) return res.status(404).json({ error: 'Produk tidak ditemukan di toko Anda.' });
     const b = z
       .object({
@@ -162,6 +169,77 @@ export function registerMarketplaceRoutes(app, { requireAuth, allow }) {
     await p.save();
     await audit(req.user.id, 'product.archived', 'Product', p.id);
     res.status(204).end();
+  });
+  // Barang dibeli langsung di toko: stok berkurang dan uangnya masuk laporan.
+  app.post('/api/products/:id/sale', requireAuth, allow('admin', 'super_admin'), async (req, res) => {
+    const b = z
+      .object({
+        quantity: z.number().int().min(1).max(1000),
+        method: z.enum(['cash', 'transfer', 'qris']),
+        buyerName: z.string().trim().max(80).default(''),
+      })
+      .strict()
+      .parse(req.body);
+    const sellerId = await sellerIdOf(req.user);
+    const session = await mongoose.startSession();
+    let order;
+    try {
+      await session.withTransaction(async () => {
+        order = null;
+        const p = await Product.findOneAndUpdate(
+          { _id: req.params.id, sellerId, stock: { $gte: b.quantity } },
+          { $inc: { stock: -b.quantity } },
+          { new: true, session }
+        ).select('-photo');
+        if (!p) return;
+        const total = p.price * b.quantity;
+        [order] = await Order.create(
+          [
+            {
+              userId: null,
+              buyerName: b.buyerName,
+              items: [
+                { productId: p.id, sellerId, name: p.name, unitPrice: p.price, quantity: b.quantity },
+              ],
+              subtotal: total,
+              total,
+              shippingCostSnapshot: 0,
+              shippingChoice: 'in_store',
+              paymentStatus: 'paid',
+              status: 'completed',
+              commissionRateSnapshot: 0,
+              paymentMethod: b.method,
+            },
+          ],
+          { session }
+        );
+        const [payment] = await Payment.create(
+          [
+            {
+              orderId: order.id,
+              userId: null,
+              amount: total,
+              currency: 'IDR',
+              provider: 'manual',
+              method: b.method,
+              status: 'paid',
+              paidAt: new Date(),
+              confirmedBy: req.user.id,
+              simulation: false,
+              idempotencyKey: `payment-${order.id}`,
+            },
+          ],
+          { session }
+        );
+        setFields(order, { paymentId: payment.id });
+        await order.save({ session });
+      });
+    } finally {
+      await session.endSession();
+    }
+    if (!order) return res.status(409).json({ error: 'Stok tidak mencukupi.' });
+    await audit(req.user.id, 'order.sale.recorded', 'Order', order.id);
+    res.status(201).json(order);
   });
   app.get('/api/cart', requireAuth, async (req, res) =>
     res.json(await Cart.find({ userId: req.user.id }))

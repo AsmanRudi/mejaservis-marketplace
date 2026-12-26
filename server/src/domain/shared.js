@@ -96,6 +96,7 @@ export const scheduleConflictFilter = (scheduledAt, windowMs = schedulingWindowM
     ],
   };
 };
+export const isAdmin = (user) => hasAnyRole(user.roles, ['admin', 'super_admin']);
 export const safe = (user) => ({
   id: user._id,
   name: user.name,
@@ -109,9 +110,9 @@ export async function accountsById(ids, fields) {
   const rows = await Account.find({ _id: { $in: ids.filter(Boolean) } }).select(fields).lean();
   return new Map(rows.map((row) => [String(row._id), row]));
 }
-export async function serviceRows(rows) {
+export async function serviceRows(rows, customerFields = 'name email') {
   const [customers, technicians] = await Promise.all([
-    accountsById(rows.map((row) => row.customerId), 'name email'),
+    accountsById(rows.map((row) => row.customerId), customerFields),
     accountsById(rows.map((row) => row.technicianId), 'name'),
   ]);
   return rows.map((row) => ({
@@ -221,6 +222,8 @@ export async function settlePayment({ orderId, paymentId, userId, eventId, actor
       else setFields(shipment, { status: 'awaiting_seller' });
       await shipment.save({ session });
       for (const sellerId of [...new Set(order.items.map((i) => String(i.sellerId)))]) {
+        // Barang milik toko sendiri tidak dipotong komisi dan tidak perlu dicairkan.
+        if (await Account.exists({ _id: sellerId, roles: 'super_admin' }).session(session)) continue;
         const gross = order.items
           .filter((i) => String(i.sellerId) === sellerId)
           .reduce((sum, i) => sum + i.unitPrice * i.quantity, 0);

@@ -1,8 +1,15 @@
 import { useState } from 'react';
+import { assignTechnician } from './Services.jsx';
+import { askNewPassword } from './Store.jsx';
 import { attempt, compressPhoto, date, dateTime, deviceTypes, displayEmail, methods, money, paymentLabels, paymentMethods, roles, shortId, statuses, whatsappStatuses } from '../lib.js';
 import { BrandLockup, Field, List, Loading, PageTitle, Panel, Pill, Row, Stats, ask, deviceName, useLoad } from '../ui.jsx';
 
 const groups = {
+  Toko: {
+    store: ['Profil toko', StoreProfile],
+    categories: ['Jenis servis dan harga', Categories],
+    policies: ['Kebijakan', Policies],
+  },
   'Perlu ditangani': {
     assignments: ['Penugasan servis', Assignments],
     payments: ['Pembayaran', Payments],
@@ -10,11 +17,6 @@ const groups = {
     roles: ['Pengajuan peran', Applications],
     claims: ['Klaim garansi', Claims],
     disputes: ['Sengketa', Disputes],
-  },
-  Toko: {
-    store: ['Profil toko', StoreProfile],
-    categories: ['Jenis servis dan harga', Categories],
-    policies: ['Kebijakan', Policies],
   },
   Orang: {
     technicians: ['Teknisi', Technicians],
@@ -30,16 +32,16 @@ const groups = {
 const sections = Object.assign({}, ...Object.values(groups));
 
 export function AdminPage(props) {
-  const [tab, setTab] = useState('assignments');
+  const [tab, setTab] = useState(props.initialTab);
   const View = sections[tab][1];
   return (
     <div className="page">
-      <PageTitle title="Operasional" />
+      <PageTitle title="Kelola toko" />
       <div className="admin">
         <div className="admin-select">
           <Field label="Bagian" value={tab} onChange={setTab} options={Object.fromEntries(Object.entries(sections).map(([id, [label]]) => [id, label]))} />
         </div>
-        <nav className="admin-nav" aria-label="Bagian operasional">
+        <nav className="admin-nav" aria-label="Bagian pengelolaan">
           {Object.entries(groups).map(([name, items]) => (
             <div key={name}>
               <h2>{name}</h2>
@@ -76,19 +78,10 @@ function useAdminList({ apiCall, notify, refresh }, path) {
 const reasonField = (label, minLength = 5, extra) => ({ name: 'reason', label, type: 'textarea', minLength, maxLength: 500, required: true, ...extra });
 
 function Assignments(props) {
-  const [source, send] = useAdminList(props, '/services');
-  const technicians = useLoad(props.apiCall, '/services/technicians');
-  async function assign(row) {
-    const able = (technicians.data || []).filter((t) => t.methods?.includes(row.method));
-    if (!able.length) return props.notify('Belum ada teknisi terverifikasi untuk cara servis ini.');
-    const values = await ask({
-      title: `Tugaskan ${deviceName(row)}`,
-      text: 'Bentrok jadwal diperiksa otomatis.',
-      fields: [{ name: 'technicianId', label: 'Teknisi', value: able[0].userId, options: Object.fromEntries(able.map((t) => [t.userId, t.user?.name || 'Teknisi'])) }],
-      confirm: 'Tugaskan',
-    });
-    if (values) send(`/services/${row._id}/assign`, 'POST', values, 'Teknisi ditugaskan.');
-  }
+  const [source] = useAdminList(props, '/services?state=open');
+  const assign = async (row) => {
+    if (await assignTechnician(props, row)) await Promise.all([source.reload(), props.refresh()]);
+  };
   return (
     <Panel title="Penugasan servis" text="Permintaan yang belum dikerjakan teknisi.">
       <List
@@ -563,9 +556,16 @@ function Users(props) {
         {(u) => (
           <Row key={u._id} title={u.name} text={displayEmail(u.email)} note={`${u.roles.map((r) => roles[r]).join(', ')}. Bergabung ${date(u.createdAt)}`}>
             <Pill status={u.status === 'suspended' ? 'suspended' : 'active'}>{u.status === 'suspended' ? 'Dinonaktifkan' : 'Aktif'}</Pill>
-            <button className={u.status === 'suspended' ? 'link' : 'link link-danger'} onClick={() => setStatus(u)}>
-              {u.status === 'suspended' ? 'Aktifkan' : 'Nonaktifkan'}
-            </button>
+            {props.user.roles.includes('super_admin') && !u.walkIn && !u.roles.includes('super_admin') && (
+              <button className="link" onClick={() => askNewPassword(props.apiCall, props.notify, u)}>
+                Atur kata sandi
+              </button>
+            )}
+            {!u.walkIn && !u.roles.includes('super_admin') && (
+              <button className={u.status === 'suspended' ? 'link' : 'link link-danger'} onClick={() => setStatus(u)}>
+                {u.status === 'suspended' ? 'Aktifkan' : 'Nonaktifkan'}
+              </button>
+            )}
           </Row>
         )}
       </List>

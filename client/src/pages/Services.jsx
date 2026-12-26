@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
-import { ArrowRight, Check, MessageCircle, Plus, Send, ShieldCheck, Trash2 } from 'lucide-react';
+import { useCallback, useContext, useEffect, useState } from 'react';
+import { ArrowRight, Check, MessageCircle, Plus, Printer, Send, ShieldCheck, Trash2 } from 'lucide-react';
 import {
   attempt,
   compressPhoto,
@@ -11,8 +11,10 @@ import {
   paymentMethods,
   shortId,
   statuses,
+  waLink,
 } from '../lib.js';
-import { Empty, Field, List, Loading, PageTitle, Panel, Pill, ServiceRow, ask, deviceName, isAdminRole, useLoad } from '../ui.jsx';
+import { Empty, Field, List, Loading, PageTitle, Panel, Pill, ServiceRow, StoreContext, ask, deviceName, isAdminRole, useLoad } from '../ui.jsx';
+import { Receipt } from './Receipt.jsx';
 
 const methodHelp = {
   walk_in: 'Bawa perangkat ke toko',
@@ -21,6 +23,59 @@ const methodHelp = {
 };
 const localNow = () =>
   new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+
+export const categoriesFor = (categories, deviceType) =>
+  categories.filter((c) => ['Semua', deviceType === 'Laptop' ? 'Laptop' : 'Phone'].includes(c.deviceType));
+
+export function PhotoField({ media, setMedia, setError }) {
+  async function addMedia(event) {
+    const files = [...event.target.files];
+    event.target.value = '';
+    if (media.length + files.length > 3) return setError('Paling banyak tiga foto.');
+    setError('');
+    await attempt(setError, async () => {
+      const photos = await Promise.all(files.map(compressPhoto));
+      setMedia((old) => [...old, ...photos]);
+    });
+  }
+  return (
+    <div className="field">
+      <label htmlFor="foto-servis">Foto kondisi, paling banyak tiga (boleh dikosongkan)</label>
+      <input id="foto-servis" type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={addMedia} />
+      {media.length > 0 && (
+        <div className="thumbs">
+          {media.map((src, i) => (
+            <span key={src.slice(-40) + i}>
+              <img src={src} alt={`Foto kondisi ${i + 1}`} />
+              <button type="button" className="link" onClick={() => setMedia((old) => old.filter((_, n) => n !== i))}>
+                Hapus
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+// Dipakai pemilik dan admin. Mengembalikan true bila teknisinya sudah ditentukan.
+export async function assignTechnician({ user, apiCall, notify }, row) {
+  let options;
+  if (
+    !(await attempt(notify, async () => {
+      const able = (await apiCall('/services/technicians')).filter((t) => t.methods?.includes(row.method) && t.userId !== user.id);
+      options = { [user.id]: 'Saya sendiri', ...Object.fromEntries(able.map((t) => [t.userId, t.user?.name || 'Teknisi'])) };
+    }))
+  )
+    return false;
+  const values = await ask({
+    title: `Siapa yang mengerjakan ${deviceName(row)}?`,
+    text: 'Bentrok jadwal diperiksa otomatis.',
+    fields: [{ name: 'technicianId', label: 'Teknisi', value: user.id, options }],
+    confirm: 'Tugaskan',
+  });
+  return Boolean(values) && attempt(notify, () => apiCall(`/services/${row._id}/assign`, { method: 'POST', body: values }), 'Teknisi ditugaskan.');
+}
 
 export function ServicesPage({ user, prefill, categories, technicians, requests, notify, onLogin, onCreate, onOpen }) {
   const [form, setForm] = useState({
@@ -40,21 +95,9 @@ export function ServicesPage({ user, prefill, categories, technicians, requests,
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const set = (name) => (value) => setForm((old) => ({ ...old, [name]: value }));
-  const relevant = categories.filter((c) =>
-    ['Semua', form.deviceType === 'Laptop' ? 'Laptop' : 'Phone'].includes(c.deviceType)
-  );
+  const relevant = categoriesFor(categories, form.deviceType);
   const category = relevant.find((c) => c._id === form.categoryId) || relevant[0];
   const available = technicians.filter((t) => t.methods?.includes(form.method));
-  async function addMedia(event) {
-    const files = [...event.target.files];
-    event.target.value = '';
-    if (media.length + files.length > 3) return setError('Paling banyak tiga foto.');
-    setError('');
-    await attempt(setError, async () => {
-      const photos = await Promise.all(files.map(compressPhoto));
-      setMedia((old) => [...old, ...photos]);
-    });
-  }
   async function submit(e) {
     e.preventDefault();
     if (!user) return onLogin();
@@ -137,22 +180,7 @@ export function ServicesPage({ user, prefill, categories, technicians, requests,
               hint="Urutannya: merek | model | jenis servis | keluhan. Bila diisi, tiket dibuat dari daftar ini."
             />
           ) : (
-            <div className="field">
-              <label htmlFor="foto-servis">Foto kondisi, paling banyak tiga (boleh dikosongkan)</label>
-              <input id="foto-servis" type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={addMedia} />
-              {media.length > 0 && (
-                <div className="thumbs">
-                  {media.map((src, i) => (
-                    <span key={src.slice(-40) + i}>
-                      <img src={src} alt={`Foto kondisi ${i + 1}`} />
-                      <button type="button" className="link" onClick={() => setMedia((old) => old.filter((_, n) => n !== i))}>
-                        Hapus
-                      </button>
-                    </span>
-                  ))}
-                </div>
-              )}
-            </div>
+            <PhotoField media={media} setMedia={setMedia} setError={setError} />
           )}
           <fieldset className="choices">
             <legend>Cara servis</legend>
@@ -239,6 +267,7 @@ export async function claimWarranty(apiCall, notify, serviceId) {
 }
 
 export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
+  const store = useContext(StoreContext);
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
   const [tab, setTab] = useState('overview');
@@ -265,7 +294,9 @@ export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
   const works = technician || admin;
   const approved = data.quotes.find((q) => q._id === s.approvedQuoteId);
   const pending = data.quotes.find((q) => q._id === s.currentQuoteId && q.status === 'pending');
-  const canQuote = technician && ['confirmed', 'diagnosing', 'awaiting_approval', 'approved'].includes(s.status);
+  // Pelanggan tanpa akun menjawab di toko, lalu petugas mencatatkannya.
+  const answers = customer || (works && s.walkIn);
+  const canQuote = works && ['confirmed', 'diagnosing', 'awaiting_approval', 'approved'].includes(s.status);
   const needsPayment = works && !s.payment && approved?.total > 0 && ['in_progress', 'quality_check', 'completed'].includes(s.status);
   const next = works && nextStep[s.status];
   const blockedByPayment = s.status === 'completed' && needsPayment;
@@ -350,7 +381,7 @@ export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
   const tabs = [
     ['overview', 'Ringkasan'],
     ['quotes', `Biaya (${data.quotes.length})`],
-    ['messages', `Pesan (${data.messages.length})`],
+    ...(s.walkIn ? [] : [['messages', `Pesan (${data.messages.length})`]]),
     ['history', 'Riwayat'],
   ];
   const quoteDecision = (quote) => (
@@ -360,15 +391,16 @@ export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
         disabled={busy}
         onClick={() => act(`/quotes/${quote._id}/decision`, { method: 'POST', body: { decision: 'approve' } }, 'Penawaran disetujui.')}
       >
-        Setujui {money(quote.total)}
+        {customer ? 'Setujui' : 'Pelanggan setuju'} {money(quote.total)}
       </button>
       <button className="btn" disabled={busy} onClick={() => reject(quote)}>
-        Tolak
+        {customer ? 'Tolak' : 'Pelanggan menolak'}
       </button>
     </div>
   );
   return (
     <div className="stack">
+      {works && <Receipt service={s} quote={approved} warranty={data.warranty} />}
       <div>
         <h2>{deviceName(s)}</h2>
         <p>
@@ -376,15 +408,20 @@ export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
         </p>
         <Pill status={s.status} />
       </div>
-      {customer && pending && s.status === 'awaiting_approval' && (
+      {answers && pending && s.status === 'awaiting_approval' && (
         <div className="note">
-          <h3>Biaya {money(pending.total)} menunggu jawaban Anda</h3>
+          <h3>Biaya {money(pending.total)} menunggu jawaban {customer ? 'Anda' : 'pelanggan'}</h3>
           <p>{pending.diagnosis}</p>
           {quoteDecision(pending)}
         </div>
       )}
       <div className="actions">
-        {technicianRole && s.status === 'requested' && (technician || !s.technicianId) && (
+        {admin && s.status === 'requested' && (
+          <button className="btn btn-primary" disabled={busy} onClick={async () => (await assignTechnician({ user, apiCall, notify }, s)) && Promise.all([load(), refresh()])}>
+            Pilih teknisi
+          </button>
+        )}
+        {technicianRole && !admin && s.status === 'requested' && (technician || !s.technicianId) && (
           <button className="btn btn-primary" disabled={busy} onClick={() => act('/assign', { method: 'POST', body: {} }, 'Tugas diterima.')}>
             Terima tugas
           </button>
@@ -409,7 +446,7 @@ export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
             Beri ulasan
           </button>
         )}
-        {customer && s.status === 'delivered' && data.warranty && (
+        {answers && s.status === 'delivered' && data.warranty && (
           <button className="btn" onClick={async () => (await claimWarranty(apiCall, notify, id)) && load()}>
             Klaim garansi
           </button>
@@ -422,6 +459,24 @@ export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
         {customer && !['requested', 'confirmed', 'cancelled', 'disputed'].includes(s.status) && (
           <button className="btn" onClick={dispute}>
             Laporkan masalah
+          </button>
+        )}
+        {works && s.customer?.phone && (
+          <a
+            className="btn"
+            target="_blank"
+            rel="noreferrer"
+            href={waLink(
+              s.customer.phone,
+              `Halo ${s.customer.name}, servis ${deviceName(s)} (tiket ${shortId(s._id)})${store.storeName ? ` di ${store.storeName}` : ''}: ${statuses[s.status].toLowerCase()}.${pending ? ` Biayanya ${money(pending.total)}. Apakah Anda setuju?` : ''}`
+            )}
+          >
+            Kabari lewat WhatsApp
+          </a>
+        )}
+        {works && (
+          <button className="btn" onClick={() => window.print()}>
+            <Printer size={18} /> Cetak nota
           </button>
         )}
       </div>
@@ -443,7 +498,13 @@ export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
               {s.customer && !customer && (
                 <div>
                   <dt>Pelanggan</dt>
-                  <dd>{s.customer.name}</dd>
+                  <dd>{[s.customer.name, s.customer.phone].filter(Boolean).join(', ')}</dd>
+                </div>
+              )}
+              {s.accessories && (
+                <div>
+                  <dt>Kelengkapan</dt>
+                  <dd>{s.accessories}</dd>
                 </div>
               )}
               <div>
@@ -544,7 +605,7 @@ export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
             <article className="quote" key={q._id}>
               <header>
                 <h3>Penawaran {q.revision}</h3>
-                <Pill status={q.status} />
+                <Pill status={q.status}>{q.status === 'pending' ? 'Menunggu jawaban' : undefined}</Pill>
               </header>
               <p>{q.diagnosis}</p>
               <dl className="sums">
@@ -569,13 +630,13 @@ export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
               <small>
                 Garansi {q.warrantyDays} hari. {q.warrantyTerms}
               </small>
-              {customer && pending?._id === q._id && s.status === 'awaiting_approval' && quoteDecision(q)}
+              {answers && pending?._id === q._id && s.status === 'awaiting_approval' && quoteDecision(q)}
             </article>
           ))}
           {!data.quotes.length && !canQuote && (
             <Empty title="Belum ada penawaran" text="Teknisi mengirim rincian biaya setelah memeriksa perangkat." />
           )}
-          {canQuote && <QuoteForm busy={busy} onSend={(body) => act('/quotes', { method: 'POST', body }, 'Penawaran dikirim ke pelanggan.')} />}
+          {canQuote && <QuoteForm busy={busy} onSend={(body) => act('/quotes', { method: 'POST', body }, s.walkIn ? 'Biaya dicatat. Tanyakan persetujuan pelanggan.' : 'Penawaran dikirim ke pelanggan.')} />}
         </div>
       )}
       {tab === 'messages' && (

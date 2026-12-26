@@ -89,7 +89,7 @@ function Contact({ store, name }) {
         </div>
       ))}
       {!rows.length && (
-        <p>Kontak belum diisi. Admin dapat mengisinya di Operasional, bagian Profil toko.</p>
+        <p>Kontak belum diisi. Admin dapat mengisinya di Kelola toko, bagian Profil toko.</p>
       )}
     </div>
   );

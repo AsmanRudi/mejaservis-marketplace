@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import * as db from '../models.js';
 const {
@@ -29,12 +30,68 @@ import {
   ownsService,
   isValidServiceImage,
   findBusinessProfile,
+  isAdmin,
   setFields,
   canTransitionService,
   canStartPaidRepair,
   canAssignTechnician,
 } from './shared.js';
 import { photoUrl, savePhoto } from '../storage.js';
+const closedStatuses = ['delivered', 'cancelled'];
+async function createTickets(actorId, requests, shared, note = 'Permintaan servis dibuat.') {
+  const made = [];
+  for (const d of requests) {
+    const risk = /baterai.*(bengkak|panas)|terbakar|asap|kejutan listrik|tersengat/i.test(
+      d.complaint
+    );
+    const ai = {
+      summary: risk
+        ? 'Ada indikasi risiko keselamatan. Hentikan penggunaan dan serahkan perangkat kepada teknisi kompeten.'
+        : `Keluhan ${d.category.toLowerCase()} pada ${d.device.brand} ${d.device.model}. Teknisi perlu memeriksa perangkat untuk memastikan penyebab.`,
+      possibleCauses: risk
+        ? ['Potensi risiko baterai atau kelistrikan']
+        : [
+            'Komponen terkait mungkin perlu pemeriksaan',
+            'Kerusakan perangkat lunak atau konektor perlu disingkirkan',
+          ],
+      followUpQuestions: [
+        'Kapan masalah pertama kali muncul?',
+        'Apakah perangkat pernah jatuh atau terkena cairan?',
+      ],
+      suggestedCategory: d.category,
+      safetyFlag: risk,
+      disclaimer: 'Indikasi AI bukan diagnosis final. Diagnosis akhir dilakukan teknisi.',
+    };
+    const row = await ServiceRequest.create({
+      ...d,
+      ...shared,
+      activity: [{ event: shared.status, actorId, note }],
+      quoteApproved: false,
+      diagnosisFee: 0,
+    });
+    await DiagnosisReport.create({
+      requestId: row.id,
+      type: 'ai_initial',
+      ...ai,
+      model: 'deterministic-demo-adapter',
+    });
+    setFields(row, { diagnosis: ai });
+    await row.save();
+    await notify(shared.technicianId, 'service.new', `Tiket servis baru: ${d.category}.`);
+    made.push(row);
+  }
+  await audit(
+    actorId,
+    'service.created',
+    'ServiceRequest',
+    made.map((x) => x.id)
+  );
+  return made;
+}
+// Pelanggan tanpa akun menjawab langsung di toko; petugas yang menangani mencatatkan jawabannya.
+const actsForCustomer = (user, row) =>
+  String(row.customerId) === user.id ||
+  (row.walkIn === true && (isAdmin(user) || String(row.technicianId) === user.id));
 export function registerServiceRoutes(app, { requireAuth, allow }) {
   app.get('/api/services/categories', async (_req, res) =>
     res.json(await ServiceCategory.find({ active: true }).sort({ name: 1 }))
@@ -84,7 +141,7 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
     }
   );
   app.get('/api/services', requireAuth, async (req, res) => {
-    const admin = req.user.roles.some((role) => ['admin', 'super_admin'].includes(role));
+    const admin = isAdmin(req.user);
     const technician =
       req.user.roles.includes('technician_internal') ||
       req.user.roles.includes('technician_partner');
@@ -105,7 +162,27 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
                   : []),
             ],
           };
-    const rows = await ServiceRequest.find(filter)
+    const conditions = [filter];
+    if (req.query.state === 'open') conditions.push({ status: { $nin: closedStatuses } });
+    if (req.query.state === 'done') conditions.push({ status: { $in: closedStatuses } });
+    const q = String(req.query.q || '').trim().slice(0, 80).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    if (q) {
+      const match = new RegExp(q, 'i');
+      const people = await Account.find({ $or: [{ name: match }, { phone: match }] })
+        .select('_id')
+        .limit(200)
+        .lean();
+      conditions.push({
+        $or: [
+          { 'device.brand': match },
+          { 'device.model': match },
+          { category: match },
+          { customerId: { $in: people.map((row) => String(row._id)) } },
+          { $expr: { $regexMatch: { input: { $toString: '$_id' }, regex: `${q}$`, options: 'i' } } },
+        ],
+      });
+    }
+    const rows = await ServiceRequest.find({ $and: conditions })
       .select('-media')
       .sort({ createdAt: -1 })
       .limit(100);
@@ -200,7 +277,6 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
         .sort((a, b) => b.score - a.score || String(a.p.userId).localeCompare(String(b.p.userId)));
       technicianId = ranked[0]?.p.userId || null;
     }
-    const made = [];
     const media = body.businessRequest
       ? []
       : await Promise.all(body.media.map((photo) => savePhoto(photo, 'servis')));
@@ -217,62 +293,81 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
             complaint: d.complaint,
           }))
         : [{ device: body.device, category: body.category, complaint: body.complaint }];
-    for (const d of requests) {
-      const risk = /baterai.*(bengkak|panas)|terbakar|asap|kejutan listrik|tersengat/i.test(
-        d.complaint
-      );
-      const ai = {
-        summary: risk
-          ? 'Ada indikasi risiko keselamatan. Hentikan penggunaan dan serahkan perangkat kepada teknisi kompeten.'
-          : `Keluhan ${d.category.toLowerCase()} pada ${d.device.brand} ${d.device.model}. Teknisi perlu memeriksa perangkat untuk memastikan penyebab.`,
-        possibleCauses: risk
-          ? ['Potensi risiko baterai atau kelistrikan']
-          : [
-              'Komponen terkait mungkin perlu pemeriksaan',
-              'Kerusakan perangkat lunak atau konektor perlu disingkirkan',
-            ],
-        followUpQuestions: [
-          'Kapan masalah pertama kali muncul?',
-          'Apakah perangkat pernah jatuh atau terkena cairan?',
-        ],
-        suggestedCategory: d.category,
-        safetyFlag: risk,
-        disclaimer: 'Indikasi AI bukan diagnosis final. Diagnosis akhir dilakukan teknisi.',
-      };
-      const account = await Account.findById(req.user.id).select('businessId');
-      const row = await ServiceRequest.create({
-        ...d,
-        customerId: req.user.id,
-        businessId: body.businessRequest ? businessProfile.id : null,
-        media,
-        technicianId,
-        method: body.method,
-        scheduledAt: body.scheduledAt ? new Date(body.scheduledAt) : undefined,
-        address: body.address,
-        status: 'requested',
-        activity: [{ event: 'requested', actorId: req.user.id, note: 'Permintaan servis dibuat.' }],
-        quoteApproved: false,
-        diagnosisFee: 0,
-      });
-      await DiagnosisReport.create({
-        requestId: row.id,
-        type: 'ai_initial',
-        ...ai,
-        model: 'deterministic-demo-adapter',
-      });
-      setFields(row, { diagnosis: ai });
-      await row.save();
-      await notify(technicianId, 'service.new', `Tiket servis baru: ${d.category}.`);
-      made.push(row);
-    }
-    await audit(
-      req.user.id,
-      'service.created',
-      'ServiceRequest',
-      made.map((x) => x.id)
-    );
+    const made = await createTickets(req.user.id, requests, {
+      customerId: req.user.id,
+      businessId: body.businessRequest ? businessProfile.id : null,
+      media,
+      technicianId,
+      method: body.method,
+      scheduledAt: body.scheduledAt ? new Date(body.scheduledAt) : undefined,
+      address: body.address,
+      status: 'requested',
+    });
     res.status(201).json({ requests: made, request: made[0] });
   });
+  // Pelanggan datang langsung: toko mencatatkan tiketnya tanpa pelanggan perlu punya akun.
+  app.post(
+    '/api/services/walk-in',
+    requireAuth,
+    allow('technician_internal', 'admin', 'super_admin'),
+    async (req, res) => {
+      const b = z
+        .object({
+          customerName: z.string().trim().min(2).max(80),
+          customerPhone: z.string().trim().max(30).regex(/^[+\d][\d\s-]{7,}$/),
+          device: z.object({
+            brand: z.string().trim().min(1).max(50),
+            model: z.string().trim().min(1).max(80),
+            type: z.enum(['Phone', 'Laptop', 'Tablet', 'Other']),
+          }),
+          category: z.string().trim().min(2).max(100),
+          complaint: z.string().trim().min(5).max(1500),
+          accessories: z.string().trim().max(200).default(''),
+          technicianId: z.string().regex(/^[a-f0-9]{24}$/i).optional(),
+          media: z
+            .array(z.string().max(280000).refine(isValidServiceImage, 'Foto tidak valid'))
+            .max(3)
+            .default([]),
+        })
+        .strict()
+        .parse(req.body);
+      const technicianId = isAdmin(req.user) ? b.technicianId || null : req.user.id;
+      if (
+        technicianId &&
+        technicianId !== req.user.id &&
+        !(await TechnicianProfile.exists({ userId: technicianId, available: true, verified: true }))
+      )
+        return res.status(400).json({ error: 'Teknisi ini sedang tidak menerima tugas.' });
+      // Hanya akun yang dicatat toko yang dipakai ulang. Nomor pada akun hasil pendaftaran belum
+      // terbukti milik orangnya, jadi tiket tidak ditautkan ke sana.
+      const phone = b.customerPhone.replace(/\D/g, '').replace(/^62/, '0');
+      const customer =
+        (await Account.findOne({ walkIn: true, phone, name: b.customerName })) ||
+        (await Account.create({
+          name: b.customerName,
+          phone,
+          email: `${randomUUID()}@pelanggan.invalid`,
+          passwordHash: 'tanpa-login',
+          walkIn: true,
+        }));
+      const [row] = await createTickets(
+        req.user.id,
+        [{ device: b.device, category: b.category, complaint: b.complaint }],
+        {
+          customerId: customer.id,
+          businessId: null,
+          media: await Promise.all(b.media.map((photo) => savePhoto(photo, 'servis'))),
+          technicianId,
+          method: 'walk_in',
+          accessories: b.accessories,
+          walkIn: true,
+          status: technicianId ? 'confirmed' : 'requested',
+        },
+        'Perangkat diterima di toko.'
+      );
+      res.status(201).json(row);
+    }
+  );
   app.get('/api/services/:id', requireAuth, async (req, res) => {
     const row = await ServiceRequest.findById(req.params.id);
     if (!row) return res.status(404).json({ error: 'Tiket tidak ditemukan.' });
@@ -291,7 +386,8 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
       WarrantyClaim.find({ requestId: row.id }).sort({ createdAt: -1 }),
       ServiceReview.findOne({ requestId: row.id }),
     ]);
-    const [request] = await serviceRows([row]);
+    const staff = isAdmin(req.user) || String(row.technicianId) === req.user.id;
+    const [request] = await serviceRows([row], staff ? 'name email phone walkIn' : undefined);
     res.json({
       request: { ...request, media: (request.media || []).map(photoUrl) },
       diagnoses,
@@ -362,7 +458,9 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
         available: true,
         verified: true,
       });
-      if (!profile || !profile.methods?.includes(row.method))
+      // Pemilik atau admin boleh mengerjakan sendiri tanpa profil teknisi.
+      const self = isAdmin && String(target) === req.user.id;
+      if (!self && (!profile || !profile.methods?.includes(row.method)))
         return res.status(403).json({ error: 'Profil teknisi terverifikasi diperlukan.' });
       if (row.status !== 'requested')
         return res.status(409).json({ error: 'Penugasan hanya berlaku untuk tiket baru.' });
@@ -387,10 +485,10 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
   app.post(
     '/api/services/:id/quotes',
     requireAuth,
-    allow('technician_internal', 'technician_partner'),
+    allow('technician_internal', 'technician_partner', 'admin', 'super_admin'),
     async (req, res) => {
       const row = await ServiceRequest.findById(req.params.id);
-      if (!row || String(row.technicianId) !== req.user.id)
+      if (!row || (!isAdmin(req.user) && String(row.technicianId) !== req.user.id))
         return res.status(404).json({ error: 'Tiket teknisi tidak ditemukan.' });
       if (!['confirmed', 'diagnosing', 'awaiting_approval', 'approved'].includes(row.status))
         return res.status(409).json({ error: 'Tahap tiket belum mengizinkan penawaran.' });
@@ -465,7 +563,7 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
   app.post('/api/services/:id/quotes/:quoteId/decision', requireAuth, async (req, res) => {
     const row = await ServiceRequest.findById(req.params.id),
       quote = await ServiceQuote.findById(req.params.quoteId);
-    if (!row || !quote || String(row.customerId) !== req.user.id)
+    if (!row || !quote || !actsForCustomer(req.user, row))
       return res.status(404).json({ error: 'Penawaran tidak ditemukan.' });
     if (
       row.status !== 'awaiting_approval' ||
@@ -491,7 +589,7 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
       req.user.id,
       decision === 'approve' ? 'approved' : 'confirmed',
       decision === 'approve'
-        ? `Penawaran revisi ${quote.revision} disetujui.`
+        ? `Penawaran revisi ${quote.revision} disetujui${row.walkIn ? ' pelanggan dan dicatat toko' : ''}.`
         : `Penawaran revisi ${quote.revision} ditolak; teknisi dapat mengirim revisi.`
     );
     await row.save();
@@ -630,7 +728,9 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
     res.json(row);
   });
   app.post('/api/services/:id/warranty-claims', requireAuth, async (req, res) => {
-    const w = await Warranty.findOne({ requestId: req.params.id, customerId: req.user.id });
+    const row = await ServiceRequest.findById(req.params.id);
+    const w =
+      row && actsForCustomer(req.user, row) && (await Warranty.findOne({ requestId: row.id }));
     if (!w) return res.status(404).json({ error: 'Garansi tidak ditemukan.' });
     const body = z.object({ description: z.string().min(10).max(1200) }).parse(req.body);
     if (new Date() > w.expiresAt)
@@ -638,7 +738,7 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
     const claim = await WarrantyClaim.create({
       requestId: req.params.id,
       warrantyId: w.id,
-      customerId: req.user.id,
+      customerId: w.customerId,
       technicianId: w.technicianId,
       ...body,
       status: 'open',

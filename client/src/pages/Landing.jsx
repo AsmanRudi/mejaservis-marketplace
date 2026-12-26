@@ -1,9 +1,7 @@
-import { useContext } from 'react';
 import {
   AppWindow, ArrowRight, BarChart3, BatteryCharging, Building2, CalendarDays, CalendarX, Camera, Check, CircleCheck, CircleDollarSign, CircleHelp, ClipboardList, ClipboardPlus, Database, FileX, Globe, Headphones, KeyRound, Landmark, Laptop, LayoutGrid, LockKeyhole, MessageCircle, MessageSquare, Package, Palette, PhoneCall, Plus, Pointer, ReceiptText, Route, Scale, ShieldCheck, ShoppingBag, ShoppingCart, Smartphone, Store, Tablet, TriangleAlert, User, UserCog, Users, Wrench, X,
 } from 'lucide-react';
-import { money, waLink } from '../lib.js';
-import { StoreContext } from '../ui.jsx';
+import { money, providerPhone, waLink } from '../lib.js';
 import { Simulation } from './Simulation.jsx';
 import '../landing.css';
 
@@ -42,7 +40,7 @@ const features = [
 ];
 const steps = [
   [Store, 'Isi profil toko', 'Masukkan nama, logo, alamat, jam buka, dan rekening. Pelanggan langsung melihatnya di halaman depan toko Anda.'],
-  [UserCog, 'Daftarkan teknisi dan harga acuan', 'Teknisi membuat akun, lalu admin menyetujuinya. Kisaran harga membantu pelanggan memperkirakan biaya sebelum datang.'],
+  [UserCog, 'Daftarkan teknisi dan harga acuan', 'Pemilik menambahkan karyawan dari menu Karyawan. Kisaran harga membantu pelanggan memperkirakan biaya sebelum datang.'],
   [ClipboardPlus, 'Terima perangkat pertama', 'Buat tiketnya, kirim biaya, lalu mulai bekerja setelah pelanggan setuju.'],
 ];
 const views = [
@@ -143,22 +141,18 @@ function HeroScene() {
 }
 
 export function Landing({ onDemo }) {
-  const store = useContext(StoreContext);
-  const wa = store.contactPhone && waLink(store.contactPhone, 'Halo, saya ingin memakai MejaServis untuk toko servis saya.');
+  const wa = waLink(providerPhone, 'Halo, saya ingin memakai MejaServis untuk toko servis saya.');
   const goTo = (id) => document.getElementById(id).scrollIntoView({ behavior: 'smooth' });
   const demo = (className) => (
     <button className={`btn btn-large ${className}`} onClick={onDemo}>
       Lihat contoh toko
     </button>
   );
-  const ask = (className) =>
-    wa ? (
-      <a className={`btn btn-large ${className}`} href={wa}>
-        <MessageCircle size={20} /> Tanya lewat WhatsApp
-      </a>
-    ) : (
-      demo(className)
-    );
+  const ask = (className) => (
+    <a className={`btn btn-large ${className}`} href={wa}>
+      <MessageCircle size={20} /> Tanya lewat WhatsApp
+    </a>
+  );
   return (
     <div className="landing">
       <section className="l-hero">
@@ -380,11 +374,9 @@ export function Landing({ onDemo }) {
             <div>
               <h3>MejaServis untuk satu toko servis</h3>
               <p>Semua fitur di halaman ini, dengan halaman servis dan toko online atas nama toko Anda.</p>
-              <strong>{wa ? 'Tanya harga' : 'Segera diumumkan'}</strong>
+              <strong>Rp149.000 per bulan</strong>
               <p>
-                {wa
-                  ? 'Ceritakan jumlah teknisi dan servis harian Anda lewat WhatsApp.'
-                  : 'Sementara itu, semua halamannya bisa dicoba di contoh toko.'}
+                Harga untuk satu toko.
               </p>
               {ask('btn-primary btn-full')}
             </div>
@@ -435,21 +427,13 @@ export function Landing({ onDemo }) {
           <p>Buka contoh toko sebagai admin, teknisi, atau pelanggan.</p>
           <div className="actions">
             {demo('l-dark')}
-            {wa ? (
-              ask('l-white')
-            ) : (
-              <button className="btn btn-large l-white" onClick={() => goTo('simulasi')}>
-                Ulangi simulasi
-              </button>
-            )}
+            {ask('l-white')}
           </div>
         </div>
       </section>
-      {wa && (
-        <a className="wa-float" href={wa} aria-label="Tanya lewat WhatsApp">
-          <MessageCircle size={30} />
-        </a>
-      )}
+      <a className="wa-float" href={wa} aria-label="Tanya lewat WhatsApp">
+        <MessageCircle size={30} />
+      </a>
     </div>
   );
 }

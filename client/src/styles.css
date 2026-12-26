@@ -1266,7 +1266,7 @@ p > svg {
   gap: 0.6rem;
 }
 
-/* Operasional admin */
+/* Kelola toko */
 .admin {
   display: grid;
   grid-template-columns: 235px minmax(0, 1fr);
@@ -1544,5 +1544,55 @@ p > svg {
     animation: none !important;
     transition: none !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* Alat kerja toko */
+.quick-actions {
+  margin-bottom: 2.5rem;
+}
+.intake {
+  max-width: 760px;
+}
+.search {
+  margin-bottom: 1.25rem;
+}
+@media (max-width: 860px) {
+  .subnav-staff {
+    display: block;
+  }
+}
+.receipt {
+  display: none;
+}
+@media print {
+  body > *:not(.receipt) {
+    display: none !important;
+  }
+  .receipt {
+    display: block;
+    max-width: 80mm;
+    font: 11pt/1.4 Inter, sans-serif;
+    color: #000;
+  }
+  .receipt h1 {
+    font-size: 15pt;
+  }
+  .receipt p,
+  .receipt dl {
+    margin: 0 0 3mm;
+  }
+  .receipt dl {
+    padding-top: 3mm;
+    border-top: 1px dashed #000;
+  }
+  .receipt dl > div {
+    display: flex;
+    justify-content: space-between;
+    gap: 4mm;
+  }
+  .receipt dd {
+    margin: 0;
+    text-align: right;
   }
 }

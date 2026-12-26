@@ -17,6 +17,15 @@ import {
 } from './shared.js';
 // Hash acak agar email yang tidak terdaftar memakan waktu login yang sama.
 const unknownUserHash = '$2a$12$yvxLm6zuL.FrDa.eYR3LF.pXaBYOyqB495bn8b5Frt/AJM1//EWk2';
+async function sessionOf(user) {
+  const jwt = await import('jsonwebtoken');
+  return {
+    token: jwt.default.sign({ sub: user.id, ver: user.tokenVersion || 0 }, process.env.JWT_SECRET, {
+      expiresIn: '7d',
+    }),
+    user: safe(user),
+  };
+}
 export function registerAuthRoutes(app, { requireAuth, allow }) {
   app.get('/api/health', (_req, res) =>
     res.json({
@@ -68,15 +77,7 @@ export function registerAuthRoutes(app, { requireAuth, allow }) {
       return res
         .status(403)
         .json({ error: 'Akun dinonaktifkan. Hubungi dukungan untuk informasi lebih lanjut.' });
-    const jwt = await import('jsonwebtoken');
-    res.json({
-      token: jwt.default.sign(
-        { sub: user.id, ver: user.tokenVersion || 0 },
-        process.env.JWT_SECRET,
-        { expiresIn: '7d' }
-      ),
-      user: safe(user),
-    });
+    res.json(await sessionOf(user));
   });
   app.post('/api/auth/demo-login', async (req, res) => {
     if (!isDemo()) return res.status(404).json({ error: 'Endpoint tidak ditemukan.' });
@@ -87,15 +88,7 @@ export function registerAuthRoutes(app, { requireAuth, allow }) {
     const user = await Account.findOne({ email: normalizedEmail });
     if (!user || user.status === 'suspended')
       return res.status(401).json({ error: 'Akun demo tidak ditemukan.' });
-    const jwt = await import('jsonwebtoken');
-    res.json({
-      token: jwt.default.sign(
-        { sub: user.id, ver: user.tokenVersion || 0 },
-        process.env.JWT_SECRET,
-        { expiresIn: '7d' }
-      ),
-      user: safe(user),
-    });
+    res.json(await sessionOf(user));
   });
   app.post('/api/auth/password-reset', async (req, res) => {
     const { email } = z.object({ email: z.string().email().max(180) }).parse(req.body);
@@ -157,6 +150,37 @@ export function registerAuthRoutes(app, { requireAuth, allow }) {
     await Account.updateOne({ _id: req.user.id }, { $inc: { tokenVersion: 1 } });
     disconnectUserSockets(req.user.id);
     res.status(204).end();
+  });
+  // Ganti email atau kata sandi sendiri. Semua perangkat lain langsung keluar.
+  app.post('/api/auth/credentials', requireAuth, async (req, res) => {
+    const input = z
+      .object({
+        current: z.string().min(1).max(72),
+        email: z.string().trim().toLowerCase().email().max(180).optional(),
+        password: z.string().min(8).max(72).optional(),
+      })
+      .strict()
+      .refine((value) => value.email || value.password)
+      .parse(req.body);
+    const bcrypt = await import('bcryptjs');
+    const user = await Account.findById(req.user.id);
+    if (!(await bcrypt.default.compare(input.current, user.passwordHash)))
+      return res.status(400).json({ error: 'Kata sandi saat ini salah.' });
+    if (
+      input.email &&
+      input.email !== user.email &&
+      ((await Account.exists({ email: input.email })) ||
+        (!isDemo() && input.email === process.env.SUPER_ADMIN_EMAIL?.trim().toLowerCase()))
+    )
+      return res.status(409).json({ error: 'Email sudah dipakai akun lain.' });
+    if (input.email) user.email = input.email;
+    if (input.password) user.passwordHash = await bcrypt.default.hash(input.password, 12);
+    user.tokenVersion = (user.tokenVersion || 0) + 1;
+    await user.save();
+    await PasswordResetToken.deleteMany({ userId: user.id });
+    disconnectUserSockets(user.id);
+    await audit(user.id, 'account.credentials.updated', 'Account', user.id);
+    res.json(await sessionOf(user));
   });
   app.get('/api/auth/me', requireAuth, async (req, res) =>
     res.json({ user: safe(await Account.findById(req.user.id)) })

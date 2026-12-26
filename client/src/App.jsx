@@ -29,6 +29,10 @@ const NotificationPage = pick(() => import('./pages/Dashboard.jsx'), 'Notificati
 const ApplyModal = pick(() => import('./pages/Dashboard.jsx'), 'ApplyModal');
 const SellerProducts = pick(() => import('./pages/Seller.jsx'), 'SellerProducts');
 const DevicePage = pick(() => import('./pages/Business.jsx'), 'DevicePage');
+const loadStorePages = () => import('./pages/Store.jsx');
+const IntakePage = pick(loadStorePages, 'IntakePage');
+const TicketsPage = pick(loadStorePages, 'TicketsPage');
+const StaffPage = pick(loadStorePages, 'StaffPage');
 const AdminPage = pick(() => import('./pages/Admin.jsx'), 'AdminPage');
 
 const resetToken = window.location.hash.match(/^#reset=([a-f0-9]{64})$/)?.[1];
@@ -39,17 +43,29 @@ const gates = {
   notifications: ['Notifikasi', 'Masuk untuk membaca kabar servis dan pesanan Anda.'],
   products: ['Produk saya', 'Masuk dengan akun penjual untuk mengelola produk.'],
   devices: ['Inventaris', 'Masuk dengan akun bisnis untuk mencatat perangkat tim.'],
-  admin: ['Operasional', 'Masuk sebagai admin untuk mengelola toko.'],
+  admin: ['Kelola toko', 'Masuk sebagai pemilik atau admin untuk mengelola toko.'],
+  intake: ['Terima servis', 'Masuk sebagai pemilik atau karyawan toko.'],
+  tickets: ['Daftar servis', 'Masuk sebagai pemilik atau karyawan toko.'],
+  staff: ['Karyawan', 'Masuk sebagai pemilik toko.'],
 };
 const roleNav = (role) =>
   role === 'seller'
     ? [['products', 'Produk saya'], ['orders', 'Pesanan']]
     : role.startsWith('technician')
-      ? []
+      ? role === 'technician_internal'
+        ? [['intake', 'Terima servis'], ['tickets', 'Daftar servis']]
+        : []
       : role === 'business'
         ? [['services', 'Buat servis'], ['devices', 'Inventaris'], ['orders', 'Pesanan']]
         : isAdminRole(role)
-          ? [['admin', 'Operasional'], ['orders', 'Pesanan']]
+          ? [
+              ['intake', 'Terima servis'],
+              ['tickets', 'Daftar servis'],
+              ['products', 'Barang'],
+              ['orders', 'Pesanan'],
+              ['staff', 'Karyawan'],
+              ['admin', 'Kelola toko'],
+            ]
           : [['services', 'Buat servis'], ['orders', 'Pesanan'], ['warranty', 'Garansi']];
 
 function App() {
@@ -67,6 +83,7 @@ function App() {
   const [modal, setModal] = useState(resetToken ? { type: 'auth', mode: 'login', resetToken } : null);
   const [loading, setLoading] = useState(true);
   const [apiUp, setApiUp] = useState(true);
+  const [adminTab, setAdminTab] = useState('store');
   const [assistantOpen, setAssistantOpen] = useState(false);
   const [prefill, setPrefill] = useState({ id: 0 });
   const user = session?.user;
@@ -207,7 +224,8 @@ function App() {
     return () => setNotifications((old) => old.map((n) => ({ ...n, read: true })));
   }, [activePage, apiCall, session?.token, unread]);
 
-  const go = (page) => {
+  const go = (page, tab) => {
+    setAdminTab(tab || 'store');
     if (page !== activePage) window.history.pushState(null, '', `#${page}`);
     setModal(null);
     setActivePage(page);
@@ -298,6 +316,11 @@ function App() {
   const openService = (id) => setModal({ type: 'service', id });
   const openOrder = (order) => setModal({ type: 'order', order });
   const openProduct = (product) => setModal({ type: 'product', product });
+  const staffOnly = (
+    <div className="page">
+      <Empty title="Halaman ini untuk pengelola toko" text="Pilih peran yang sesuai di Ringkasan bila akun Anda memilikinya." />
+    </div>
+  );
   const content = {
     home: () =>
       !meta ? (
@@ -382,6 +405,8 @@ function App() {
         onOrder={openOrder}
         onApply={() => setModal({ type: 'apply' })}
         onLogout={logout}
+        categories={categories}
+        onSession={updateSession}
         onUser={(updated) => updateSession({ ...session, user: updated })}
       />
     ),
@@ -398,12 +423,23 @@ function App() {
     ),
     admin: () =>
       isAdminRole(role) ? (
-        <AdminPage {...shared} onService={openService} onOrder={openOrder} />
+        <AdminPage {...shared} key={adminTab} initialTab={adminTab} onService={openService} onOrder={openOrder} />
       ) : (
-        <div className="page">
-          <Empty title="Halaman ini untuk admin" text="Pilih peran admin di Ringkasan bila akun Anda memilikinya." />
-        </div>
+        staffOnly
       ),
+    intake: () =>
+      isAdminRole(role) || role === 'technician_internal' ? (
+        <IntakePage {...shared} categories={categories} technicians={technicians} onNavigate={go} onService={openService} />
+      ) : (
+        staffOnly
+      ),
+    tickets: () =>
+      isAdminRole(role) || role === 'technician_internal' ? (
+        <TicketsPage {...shared} services={services} onNavigate={go} onService={openService} />
+      ) : (
+        staffOnly
+      ),
+    staff: () => (isAdminRole(role) ? <StaffPage {...shared} /> : staffOnly),
     warranty: () => <WarrantyPage {...shared} />,
   };
   const gate = !user && gates[activePage];
@@ -457,7 +493,7 @@ function App() {
         </div>
       </header>
       {user && (
-        <nav className="subnav" aria-label="Akun">
+        <nav className={`subnav ${isAdminRole(role) || role === 'technician_internal' ? 'subnav-staff' : ''}`} aria-label="Akun">
           <div className="wrap">{subnav.map(navButton)}</div>
         </nav>
       )}

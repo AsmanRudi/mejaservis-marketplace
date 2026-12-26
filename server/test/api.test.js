@@ -557,3 +557,141 @@ test('mode demo mati bila database bukan lokal atau NODE_ENV production', async 
   assert.equal(isDemo({ MONGO_URI: 'mongodb://127.0.0.1/x', NODE_ENV: 'production' }), false);
   assert.equal(isDemo({}), false);
 });
+
+test('pemilik mencatat pelanggan datang langsung dan mengerjakannya sendiri', { skip }, async () => {
+  const body = {
+    customerName: 'Bu Yanti',
+    customerPhone: '+62 812-0000-1111',
+    device: { brand: 'Oppo', model: 'A17', type: 'Phone' },
+    category: 'Ganti layar',
+    complaint: 'Layar retak',
+    accessories: 'Casing',
+    technicianId: ids.root,
+  };
+  const walkIn = (as, extra) => call('/services/walk-in', { as, method: 'POST', body: { ...body, ...extra } });
+  assert.equal((await walkIn('customer')).status, 403);
+  assert.equal((await walkIn('tech')).status, 403);
+  assert.equal((await walkIn('root', { technicianId: ids.customer })).status, 400);
+  const made = await walkIn('root');
+  assert.equal(made.status, 201);
+  assert.equal(made.body.status, 'confirmed');
+  assert.equal((await walkIn('root')).body.customerId, made.body.customerId);
+  const id = made.body._id;
+  const act = (path, options, as = 'root') => call(`/services/${id}${path}`, { as, ...options });
+  const post = (path, value, as) => act(path, { method: 'POST', body: value }, as);
+  const move = (status) => act('/status', { method: 'PATCH', body: { status } });
+  const detail = (await act('')).body.request;
+  assert.equal(detail.customer.phone, '081200001111');
+  assert.equal((await act('', {}, 'customer')).status, 403);
+  const quote = await post('/quotes', {
+    diagnosis: 'Panel layar rusak',
+    items: [{ description: 'Panel', amount: 300000 }],
+  });
+  assert.equal(quote.status, 201);
+  const decide = (as) => post(`/quotes/${quote.body._id}/decision`, { decision: 'approve' }, as);
+  assert.equal((await decide('tech2')).status, 404);
+  assert.equal((await decide('root')).status, 200);
+  assert.equal((await move('in_progress')).status, 200);
+  assert.equal((await post('/payment', { method: 'cash', amount: 300000 })).status, 201);
+  for (const status of ['quality_check', 'completed', 'delivered'])
+    assert.equal((await move(status)).status, 200);
+  assert.equal((await post('/warranty-claims', { description: 'Layar bergaris lagi' })).status, 201);
+  const find = async (query, as = 'root') =>
+    (await call(`/services?${query}`, { as })).body.some((row) => row._id === id);
+  assert.equal(await find('q=yanti&state=done'), true);
+  assert.equal(await find('q=yanti&state=open'), false);
+  assert.equal(await find(`q=${id.slice(-6)}`), true);
+  assert.equal(await find('q=yanti', 'customer'), false);
+});
+
+test('petugas tidak dapat menyetujui biaya milik pelanggan yang punya akun', { skip }, async () => {
+  const made = await call('/services', { as: 'customer', method: 'POST', body: ticket({ preferredTechnicianId: ids.tech }) });
+  const id = made.body.request._id;
+  await call(`/services/${id}/assign`, { as: 'root', method: 'POST', body: {} });
+  const quote = await call(`/services/${id}/quotes`, {
+    as: 'root',
+    method: 'POST',
+    body: { diagnosis: 'Panel layar rusak', items: [{ description: 'Panel', amount: 1000 }] },
+  });
+  assert.equal(quote.status, 201);
+  const decided = await call(`/services/${id}/quotes/${quote.body._id}/decision`, {
+    as: 'root',
+    method: 'POST',
+    body: { decision: 'approve' },
+  });
+  assert.equal(decided.status, 404);
+});
+
+test('pemilik dan admin menjual barang toko tanpa peran penjual', { skip }, async () => {
+  const product = await call('/products', {
+    as: 'admin',
+    method: 'POST',
+    body: {
+      name: 'Kabel uji toko',
+      category: 'Aksesori',
+      price: 50000,
+      stock: 3,
+      condition: 'new',
+      shippingType: 'manual',
+      manualCourier: 'JNE',
+      manualShippingCost: 10000,
+      description: 'Kabel untuk pengujian',
+    },
+  });
+  assert.equal(product.status, 201);
+  assert.equal(product.body.sellerId, ids.root);
+  const mine = (await call('/seller/products', { as: 'root' })).body;
+  assert.ok(mine.some((row) => row._id === product.body._id));
+  const patch = (as) => call(`/products/${product.body._id}`, { as, method: 'PATCH', body: { price: 60000 } });
+  assert.equal((await patch('seller')).status, 404);
+  assert.equal((await patch('root')).status, 200);
+  const sale = (as, quantity) =>
+    call(`/products/${product.body._id}/sale`, { as, method: 'POST', body: { quantity, method: 'cash' } });
+  assert.equal((await sale('seller', 1)).status, 403);
+  assert.equal((await sale('root', 4)).status, 409);
+  const sold = await Promise.all([sale('root', 2), sale('admin', 2)]);
+  assert.deepEqual(sold.map((r) => r.status).sort(), [201, 409]);
+  const order = sold.find((r) => r.status === 201).body;
+  assert.equal(order.total, 120000);
+  const payment = (await call('/admin/payments', { as: 'root' })).body.find((row) => row.orderId === order._id);
+  const refund = await call(`/admin/payments/${payment._id}/refund`, { as: 'root', method: 'POST', body: { reason: 'Barang dikembalikan' } });
+  assert.equal(refund.status, 200);
+  assert.equal(await mongoose.model('LedgerEntry').countDocuments({ orderId: order._id }), 0);
+  const stock = (await call('/seller/products', { as: 'root' })).body.find((row) => row._id === product.body._id).stock;
+  assert.equal(stock, 3);
+});
+
+test('hanya pemilik yang menambah karyawan dan mengatur ulang kata sandi', { skip }, async () => {
+  const staff = { name: 'Andi Teknisi', email: 'andi@toko.test', password: 'awal-12345', role: 'technician_internal' };
+  const add = (as, body = staff) => call('/admin/staff', { as, method: 'POST', body });
+  assert.equal((await add('admin')).status, 403);
+  assert.equal((await add('root', { ...staff, role: 'super_admin' })).status, 400);
+  const made = await add('root');
+  assert.equal(made.status, 201);
+  assert.equal(made.body.passwordHash, undefined);
+  assert.equal((await add('root')).status, 409);
+  assert.ok((await call('/services/technicians')).body.some((row) => row.userId === made.body.id));
+  const login = (email, password) =>
+    call('/auth/login', { method: 'POST', body: { email, password }, headers: { 'X-Forwarded-For': '10.0.0.8' } });
+  tokens.andi = (await login(staff.email, staff.password)).body.token;
+  const reset = (as, id) => call(`/admin/users/${id}/password`, { as, method: 'POST', body: { password: 'baru-12345' } });
+  assert.equal((await reset('admin', made.body.id)).status, 403);
+  assert.equal((await reset('root', ids.root)).status, 409);
+  assert.equal((await reset('root', made.body.id)).status, 204);
+  assert.equal((await call('/auth/me', { as: 'andi' })).status, 401);
+  tokens.andi = (await login(staff.email, 'baru-12345')).body.token;
+
+  const change = (body) =>
+    call('/auth/credentials', { as: 'andi', method: 'POST', body, headers: { 'X-Forwarded-For': '10.0.0.8' } });
+  assert.equal((await change({ current: 'salah', password: 'milik-sendiri' })).status, 400);
+  assert.equal((await change({ current: 'baru-12345' })).status, 400);
+  assert.equal((await change({ current: 'baru-12345', email: 'customer@techcare.test' })).status, 409);
+  const changed = await change({ current: 'baru-12345', email: 'Andi.Baru@toko.test', password: 'milik-sendiri' });
+  assert.equal(changed.status, 200);
+  assert.equal((await call('/auth/me', { as: 'andi' })).status, 401);
+  tokens.andi = changed.body.token;
+  assert.equal((await call('/auth/me', { as: 'andi' })).body.user.email, 'andi.baru@toko.test');
+  assert.equal((await login('andi.baru@toko.test', 'milik-sendiri')).status, 200);
+  await call(`/admin/users/${made.body.id}/status`, { as: 'root', method: 'PATCH', body: { status: 'suspended', reason: 'Sudah berhenti' } });
+  assert.ok(!(await call('/services/technicians')).body.some((row) => row.userId === made.body.id));
+});

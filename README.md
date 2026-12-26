@@ -12,7 +12,7 @@
 
 Pemesanan servis, komunikasi biaya, pelacakan perbaikan, garansi, dan penjualan perangkat sering berjalan di saluran terpisah. MejaServis menyatukan alur pelanggan, teknisi, penjual, dan bisnis: pelanggan membuat permintaan, teknisi mengirim estimasi untuk disetujui, lalu proses servis dapat dipantau sampai selesai.
 
-MejaServis disiapkan untuk disewa per bulan oleh toko servis. Setiap toko memakai proses dan database sendiri; langkahnya ada di `docs/TOKO-BARU.md` pada komputer pemilik (folder `docs` tidak ikut ke GitHub). Halaman depan menampilkan promosi dan simulasi selama nama toko kosong, lalu berganti menjadi halaman toko setelah nama diisi di **Operasional, Profil toko**.
+MejaServis disiapkan untuk disewa per bulan oleh toko servis. Setiap toko memakai proses dan database sendiri; langkahnya ada di `docs/TOKO-BARU.md` pada komputer pemilik (folder `docs` tidak ikut ke GitHub). Halaman depan menampilkan promosi dan simulasi selama nama toko kosong, lalu berganti menjadi halaman toko setelah nama diisi di **Kelola toko, Profil toko**.
 
 ## 2. Cara menjalankan
 

@@ -7,15 +7,16 @@ export const money = (value) =>
     currency: 'IDR',
     maximumFractionDigits: 0,
   }).format(value || 0);
-export const displayEmail = (email) => (email?.endsWith('@techcare.test') ? 'Akun demo' : email);
+export const displayEmail = (email) =>
+  email?.endsWith('@techcare.test') ? 'Akun demo' : email?.endsWith('@pelanggan.invalid') ? 'Tanpa akun' : email;
 export const roles = {
   customer: 'Pelanggan',
-  technician_internal: 'Teknisi internal',
+  technician_internal: 'Teknisi toko',
   technician_partner: 'Teknisi mitra',
   seller: 'Penjual',
   business: 'Bisnis',
-  admin: 'Admin',
-  super_admin: 'Admin utama',
+  admin: 'Admin toko',
+  super_admin: 'Pemilik toko',
 };
 export const methods = {
   walk_in: 'Datang ke toko',
@@ -79,6 +80,8 @@ export const date = (value) =>
   new Date(value).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
 export const dateTime = (value) =>
   new Date(value).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
+// Nomor MejaServis untuk calon penyewa, bukan nomor toko.
+export const providerPhone = '082388587200';
 export const waLink = (phone, text = '') =>
   `https://wa.me/${phone.replace(/\D/g, '').replace(/^0/, '62')}${text ? `?text=${encodeURIComponent(text)}` : ''}`;
 
@@ -151,6 +154,9 @@ const pages = [
   'notifications',
   'devices',
   'admin',
+  'intake',
+  'tickets',
+  'staff',
   'warranty',
   'privacy',
   'terms',

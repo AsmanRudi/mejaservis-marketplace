@@ -1,6 +1,6 @@
 import { useContext, useEffect, useState } from 'react';
 import { ArrowRight, Minus, Plus, Search, ShoppingBag, Truck } from 'lucide-react';
-import { attempt, date, dateTime, money, paymentLabels, shortId, statuses } from '../lib.js';
+import { attempt, date, dateTime, money, paymentLabels, paymentMethods, shortId, statuses } from '../lib.js';
 import { Empty, Field, List, Loading, PageTitle, Panel, Pill, ProductPhoto, StoreContext, ask, isAdminRole, useLoad } from '../ui.jsx';
 import { Chat } from './Services.jsx';
 
@@ -407,7 +407,10 @@ export function OrderDetail({ order: o, apiCall, refresh, user, notify }) {
     <div className="stack">
       <div>
         <h2>Pesanan {shortId(o._id)}</h2>
-        <p>{dateTime(o.createdAt)}</p>
+        <p>
+          {dateTime(o.createdAt)}
+          {o.shippingChoice === 'in_store' && `. Dibeli di toko${o.buyerName ? ` oleh ${o.buyerName}` : ''}, ${paymentMethods[o.paymentMethod].toLowerCase()}`}
+        </p>
         {orderPill(o)}
       </div>
       {buyer && waiting && !bank && (
@@ -481,10 +484,12 @@ export function OrderDetail({ order: o, apiCall, refresh, user, notify }) {
           <dt>Barang</dt>
           <dd>{money(o.subtotal)}</dd>
         </div>
-        <div>
-          <dt>Ongkir, {o.shipping?.carrier}</dt>
-          <dd>{money(o.shippingCostSnapshot)}</dd>
-        </div>
+        {o.shippingChoice !== 'in_store' && (
+          <div>
+            <dt>Ongkir, {o.shipping?.carrier}</dt>
+            <dd>{money(o.shippingCostSnapshot)}</dd>
+          </div>
+        )}
         <div className="total">
           <dt>Total</dt>
           <dd>{money(o.total)}</dd>
@@ -522,7 +527,7 @@ export function OrderDetail({ order: o, apiCall, refresh, user, notify }) {
           ))}
         </Panel>
       )}
-      <Panel title="Pengiriman">
+      {o.shippingChoice !== 'in_store' && <Panel title="Pengiriman">
         <p>Ke {o.address}</p>
         {shipments.error && <p className="error">{shipments.error}</p>}
         {ship && (
@@ -552,8 +557,8 @@ export function OrderDetail({ order: o, apiCall, refresh, user, notify }) {
             )}
           </>
         )}
-      </Panel>
-      {(buyer || seller) && (
+      </Panel>}
+      {o.shippingChoice !== 'in_store' && (buyer || seller || admin) && (
         <Panel title="Percakapan">
           {messages.error ? (
             <List source={messages} />

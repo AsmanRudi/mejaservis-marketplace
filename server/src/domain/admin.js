@@ -1,3 +1,4 @@
+import bcrypt from 'bcryptjs';
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import * as db from '../models.js';
@@ -21,9 +22,12 @@ const {
   AuditLog,
   ServiceReview,
   ReturnRequest,
+  PasswordResetToken,
   Config,
 } = db;
 import {
+  isAdmin,
+  safe,
   money,
   audit,
   notify,
@@ -136,6 +140,7 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
     if (!order) return res.status(404).json({ error: 'Pesanan tidak ditemukan.' });
     if (
       String(order.userId) !== req.user.id &&
+      !isAdmin(req.user) &&
       !order.items.some((i) => String(i.sellerId) === req.user.id)
     )
       return res.status(403).json({ error: 'Tidak berhak melihat pesanan ini.' });
@@ -148,6 +153,7 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
     if (!order) return res.status(404).json({ error: 'Pesanan tidak ditemukan.' });
     const allowed =
       String(order.userId) === req.user.id ||
+      isAdmin(req.user) ||
       order.items.some((i) => String(i.sellerId) === req.user.id);
     if (!allowed) return res.status(403).json({ error: 'Tidak berhak melihat pesanan ini.' });
     const b = z.object({ text: z.string().trim().min(1).max(2000) }).parse(req.body);
@@ -227,7 +233,7 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
               $setOnInsert: {
                 userId: account.id,
                 skills: [],
-                areas: ['Padang'],
+                areas: [],
                 methods: ['walk_in'],
                 available: false,
                 verified: false,
@@ -243,7 +249,7 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
                 ownerId: account.id,
                 name: account.name,
                 members: [account.id],
-                city: 'Padang',
+                city: '',
                 active: true,
               },
             },
@@ -457,8 +463,8 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
       res.json(category);
     }
   );
-  app.get('/api/admin/users', requireAuth, allow('admin', 'super_admin'), async (_req, res) =>
-    res.json(await Account.find().select('-passwordHash').sort({ createdAt: -1 }).limit(200))
+  app.get('/api/admin/users', requireAuth, allow('admin', 'super_admin'), async (req, res) =>
+    res.json(await Account.find(req.query.staff ? { roles: { $in: ['technician_internal', 'admin', 'super_admin'] } } : {}).select('-passwordHash').sort({ createdAt: -1 }).limit(200))
   );
   app.patch(
     '/api/admin/users/:id/status',
@@ -492,6 +498,10 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
         { $set: { status: b.status }, $inc: { tokenVersion: 1 } },
         { new: true, runValidators: true }
       ).select('-passwordHash');
+      await TechnicianProfile.updateOne(
+        { userId: account.id, verified: true },
+        { $set: { available: b.status === 'active' } }
+      );
       if (b.status === 'suspended') disconnectUserSockets(account.id);
       await audit(req.user.id, `account.status.${b.status}`, 'Account', account.id);
       await notify(
@@ -504,6 +514,58 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
       res.json(account);
     }
   );
+  // Karyawan dibuat pemilik dan langsung dapat bekerja, tanpa pengajuan peran.
+  app.post('/api/admin/staff', requireAuth, allow('super_admin'), async (req, res) => {
+    const b = z
+      .object({
+        name: z.string().trim().min(2).max(80),
+        email: z.string().trim().toLowerCase().email().max(180),
+        password: z.string().min(8).max(72),
+        phone: z.string().trim().max(30).default(''),
+        role: z.enum(['technician_internal', 'admin']),
+      })
+      .strict()
+      .parse(req.body);
+    if (await Account.exists({ email: b.email }))
+      return res.status(409).json({ error: 'Email sudah terdaftar.' });
+    const account = await Account.create({
+      name: b.name,
+      email: b.email,
+      phone: b.phone,
+      passwordHash: await bcrypt.hash(b.password, 12),
+      roles: ['customer', b.role],
+      activeRole: b.role,
+    });
+    if (b.role === 'technician_internal')
+      await TechnicianProfile.create({
+        userId: account.id,
+        skills: [],
+        areas: [],
+        methods: ['walk_in', 'technician_visit', 'pickup_delivery'],
+        available: true,
+        verified: true,
+        rating: 0,
+        jobsDone: 0,
+      });
+    await audit(req.user.id, 'staff.created', 'Account', account.id);
+    res.status(201).json(safe(account));
+  });
+  // Dipakai saat karyawan atau pelanggan lupa kata sandi dan email toko belum aktif.
+  app.post('/api/admin/users/:id/password', requireAuth, allow('super_admin'), async (req, res) => {
+    const { password } = z.object({ password: z.string().min(8).max(72) }).strict().parse(req.body);
+    const account = await Account.findById(req.params.id);
+    if (!account) return res.status(404).json({ error: 'Akun tidak ditemukan.' });
+    if (account.roles.includes('super_admin') || account.walkIn)
+      return res.status(409).json({ error: 'Kata sandi akun ini tidak dapat diatur dari sini.' });
+    account.passwordHash = await bcrypt.hash(password, 12);
+    account.tokenVersion = (account.tokenVersion || 0) + 1;
+    await account.save();
+    await PasswordResetToken.deleteMany({ userId: account.id });
+    disconnectUserSockets(account.id);
+    await notify(account.id, 'account.password', 'Kata sandi Anda diatur ulang oleh toko.');
+    await audit(req.user.id, 'account.password.reset', 'Account', account.id);
+    res.status(204).end();
+  });
   app.get('/api/admin/sellers', requireAuth, allow('admin', 'super_admin'), async (_req, res) => {
     const profiles = await SellerProfile.find().sort({ createdAt: -1 }).lean();
     const accounts = await accountsById(profiles.map((row) => row.userId), 'name email');
@@ -819,7 +881,12 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
           for (const item of items) {
             const gross = item.unitPrice * item.quantity;
             const commission = Math.round(gross * order.commissionRateSnapshot);
-            await LedgerEntry.create(
+            const credited = await LedgerEntry.exists({
+              orderId: order.id,
+              userId: item.sellerId,
+              type: 'sale_pending',
+            }).session(session);
+            if (credited) await LedgerEntry.create(
               [
                 {
                   userId: item.sellerId,

@@ -24,6 +24,8 @@ const userSchema = new Schema(
     whatsappOptInAt: Date,
     businessId: { type: Schema.Types.ObjectId, default: null, index: true },
     tokenVersion: { type: Number, default: 0 },
+    // Pelanggan yang dicatat toko saat datang langsung. Akun ini tidak dapat dipakai masuk.
+    walkIn: { type: Boolean, default: false },
   },
   { timestamps: true }
 );

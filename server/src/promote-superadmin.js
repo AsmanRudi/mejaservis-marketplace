@@ -30,6 +30,9 @@ try {
     );
     console.info('Configured account promoted to super admin; existing sessions were invalidated.');
   } else {
+    // Pemilik dapat mengganti emailnya dari aplikasi; jangan membuat pemilik kedua.
+    if (await Account.exists({ roles: 'super_admin' }))
+      throw new Error('This store already has an owner with a different email.');
     const name = process.env.SUPER_ADMIN_NAME?.trim() || 'Administrator MejaServis';
     await Account.create({
       name,
