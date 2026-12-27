@@ -45,6 +45,7 @@ import {
   storeFields,
 } from './shared.js';
 import { decodePhoto } from '../storage.js';
+import { shopPlan, staffLimit } from './rent.js';
 import { normalizeWhatsAppNumber, sendWhatsAppNotification, whatsappConfig } from './whatsapp.js';
 export function registerAdminRoutes(app, { requireAuth, allow }) {
   app.get('/api/notifications', requireAuth, async (req, res) =>
@@ -203,6 +204,8 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
       const appRow = await RoleApplication.findById(req.params.id);
       if (!appRow || appRow.status !== 'pending')
         return res.status(404).json({ error: 'Pengajuan tidak ditemukan atau sudah ditangani.' });
+      const full = b.decision === 'approve' && appRow.role === 'technician_internal' && (await staffLimit());
+      if (full) return res.status(402).json({ error: full });
       setFields(appRow, {
         status: b.decision === 'approve' ? 'approved' : 'rejected',
         reviewedBy: req.user.id,
@@ -290,7 +293,7 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
           { $match: { 'payment.amount': { $gt: 0 } } },
           { $group: { _id: null, total: { $sum: '$payment.amount' } } },
         ]),
-        Part.countDocuments({ active: true, $expr: { $lte: ['$stock', '$minStock'] } }),
+        shopPlan() === 'full' ? Part.countDocuments({ active: true, $expr: { $lte: ['$stock', '$minStock'] } }) : 0,
       ]);
     res.json({
       users,
@@ -486,7 +489,7 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
         return res
           .status(409)
           .json({ error: 'Admin tidak dapat mengubah status akunnya sendiri.' });
-      const target = await Account.findById(req.params.id).select('roles');
+      const target = await Account.findById(req.params.id).select('roles status');
       if (!target) return res.status(404).json({ error: 'Akun tidak ditemukan.' });
       const elevated = target.roles.some((role) => ['admin', 'super_admin'].includes(role));
       if (elevated && !req.user.roles.includes('super_admin'))
@@ -497,6 +500,10 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
         return res
           .status(409)
           .json({ error: 'Akun super admin tidak dapat dinonaktifkan melalui moderasi pengguna.' });
+      const activates =
+        b.status === 'active' && target.status === 'suspended' && target.roles.some((role) => ['technician_internal', 'admin'].includes(role));
+      const full = activates && (await staffLimit());
+      if (full) return res.status(402).json({ error: full });
       const account = await Account.findByIdAndUpdate(
         req.params.id,
         { $set: { status: b.status }, $inc: { tokenVersion: 1 } },
@@ -532,6 +539,8 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
       .parse(req.body);
     if (await Account.exists({ email: b.email }))
       return res.status(409).json({ error: 'Email sudah terdaftar.' });
+    const full = await staffLimit();
+    if (full) return res.status(402).json({ error: full });
     const account = await Account.create({
       name: b.name,
       email: b.email,

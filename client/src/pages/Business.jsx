@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Laptop, Smartphone } from 'lucide-react';
+import { Laptop, Smartphone } from '../icons.jsx';
 import { attempt, date, deviceTypes, displayEmail, money, statuses } from '../lib.js';
 import { Empty, Field, List, PageTitle, Panel, Row, Stats, ask, useLoad } from '../ui.jsx';
 

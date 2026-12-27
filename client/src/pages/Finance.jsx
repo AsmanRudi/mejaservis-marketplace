@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Boxes, Plus, Wallet } from 'lucide-react';
+import { Plus } from 'lucide-react';
+import { Boxes, Wallet } from '../icons.jsx';
 import { attempt, date, money, paymentMethods } from '../lib.js';
 import { Empty, Field, List, Loading, PageTitle, Panel, Pill, Row, Stats, ask, deviceName, useLoad } from '../ui.jsx';
 

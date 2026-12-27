@@ -1,5 +1,6 @@
 import { useState } from 'react';
-import { Box, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
+import { Box } from '../icons.jsx';
 import { attempt, compressPhoto, money } from '../lib.js';
 import { Empty, Field, List, Modal, PageTitle, Pill, ProductPhoto, ask, isAdminRole, useLoad } from '../ui.jsx';
 

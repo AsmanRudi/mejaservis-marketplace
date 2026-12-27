@@ -1,7 +1,7 @@
-import {
-  AppWindow, ArrowRight, BarChart3, BatteryCharging, Building2, CalendarDays, CalendarX, Camera, Check, CircleCheck, CircleDollarSign, CircleHelp, ClipboardList, ClipboardPlus, Database, FileX, Globe, Headphones, KeyRound, Landmark, Laptop, LayoutGrid, LockKeyhole, MessageCircle, MessageSquare, Package, Palette, PhoneCall, Plus, Pointer, ReceiptText, Route, Scale, ShieldCheck, ShoppingBag, ShoppingCart, Smartphone, Store, Tablet, TriangleAlert, User, UserCog, Users, Wrench, X,
-} from 'lucide-react';
-import { money, providerPhone, waLink } from '../lib.js';
+import { ArrowRight, Check, MessageCircle, Plus, X } from 'lucide-react';
+import { AppWindow, BarChart3, BatteryCharging, Building2, CalendarDays, CalendarX, Camera, CircleCheck, CircleDollarSign, CircleHelp, ClipboardList, ClipboardPlus, Database, FileX, Globe, Headphones, KeyRound, Landmark, Laptop, LayoutGrid, LockKeyhole, MessageSquare, Package, PhoneCall, Pointer, ReceiptText, Route, Scale, ShieldCheck, ShoppingBag, ShoppingCart, Smartphone, Store, Tablet, TriangleAlert, User, UserCog, Users, Wrench, Gift } from '../icons.jsx';
+import { useState } from 'react';
+import { money, planNames, planPrice, providerPhone, waLink } from '../lib.js';
 import { Simulation } from './Simulation.jsx';
 import '../landing.css';
 
@@ -55,14 +55,27 @@ const compare = [
   ['Garansi', 'Terbit dengan tanggal berakhir', 'Kartu kertas'],
   ['Pembayaran servis', 'Tercatat per tiket', 'Dihitung dari isi laci'],
 ];
-const included = [
-  [Wrench, 'Tiket, penawaran, dan tahap servis'], [ShieldCheck, 'Garansi digital dan klaim'],
-  [ShoppingCart, 'Toko online untuk HP dan aksesori'], [UserCog, 'Akun teknisi, penjual, dan admin'],
-  [Database, 'Database terpisah untuk toko Anda'], [Palette, 'Nama, logo, dan rekening sendiri'],
+const plans = [
+  {
+    id: 'basic',
+    badge: 'Untuk mulai mencatat',
+    text: 'Servis, nota, dan garansi rapi untuk toko kecil.',
+    yes: ['Terima servis dan daftar servis', 'Persetujuan biaya dari HP pelanggan', 'Nota dan garansi digital', 'Barang dan pesanan online', '2 karyawan selain pemilik'],
+    no: ['Stok suku cadang', 'Kas dan untung tiap servis', 'Tanpa iklan MejaServis'],
+  },
+  {
+    id: 'full',
+    badge: 'Semua fitur',
+    text: 'Untuk pemilik yang ingin tahu untungnya.',
+    yes: ['Semua isi paket Dasar', 'Stok suku cadang dan harga modal', 'Kas masuk dan keluar', 'Untung tiap servis', 'Karyawan tanpa batas', 'Tanpa iklan MejaServis di halaman toko'],
+    no: [],
+  },
 ];
 const questions = [
   ['Apakah data toko saya tercampur dengan toko lain?', 'Tidak. Setiap toko memakai database sendiri, jadi data pelanggan dan catatan keuangan Anda terpisah.'],
-  ['Bagaimana membayar sewanya?', 'Tagihan terbit sendiri setiap bulan di menu Tagihan sewa. Anda transfer, lalu kami tandai lunas setelah uangnya masuk.'],
+  ['Bagaimana membayar sewanya?', 'Pilih per bulan, atau setahun seharga 10 bulan. Tagihannya terbit sendiri di menu Tagihan sewa. Anda transfer, lalu kami tandai lunas setelah uangnya masuk.'],
+  ['Bagaimana coba gratisnya?', 'Semua fitur paket Lengkap terbuka selama 1 hari sejak toko Anda aktif. Setelah itu berlaku paket yang Anda pilih dan tagihan pertama terbit.'],
+  ['Apa yang terjadi kalau pindah dari Lengkap ke Dasar?', 'Menu Suku cadang dan Kas ditutup, tetapi catatannya tetap tersimpan dan terbuka lagi saat Anda kembali ke Lengkap.'],
   ['Apakah pelanggan harus memasang aplikasi?', 'Tidak. Pelanggan membuka alamat toko Anda lewat browser di HP atau komputer.'],
   ['Bagaimana pelanggan membayar?', 'Servis dibayar tunai, transfer, atau QRIS toko Anda, lalu dicatat teknisi. Belanja produk dibayar dengan transfer ke rekening toko, lalu admin mengonfirmasi.'],
   ['Apakah bisa memakai nama dan logo toko sendiri?', 'Bisa. Nama, logo, alamat, jam buka, dan nomor WhatsApp diatur dari halaman admin.'],
@@ -141,11 +154,13 @@ function HeroScene() {
   );
 }
 
-export function Landing({ price, onSignup, onDemo }) {
+export function Landing({ prices, onSignup, onDemo }) {
+  const [billing, setBilling] = useState('month');
+  const year = billing === 'year';
   const wa = waLink(providerPhone, 'Halo, saya ingin memakai MejaServis untuk toko servis saya.');
   const goTo = (id) => document.getElementById(id).scrollIntoView({ behavior: 'smooth' });
   const demo = (className) => (
-    <button className={`btn btn-large ${className}`} onClick={onSignup || onDemo}>
+    <button className={`btn btn-large ${className}`} onClick={() => (onSignup || onDemo)()}>
       {onSignup ? 'Daftarkan toko' : 'Lihat contoh toko'}
     </button>
   );
@@ -184,9 +199,9 @@ export function Landing({ price, onSignup, onDemo }) {
           </i>
           <span>
             <b>{onSignup ? 'Daftarkan toko' : 'Contoh toko'}</b>
-            {onSignup ? `${money(price)} per bulan untuk satu toko` : 'Masuk sebagai admin, teknisi, atau pelanggan'}
+            {onSignup ? `Mulai ${money(prices.basic)} per bulan, 1 hari pertama gratis` : 'Masuk sebagai admin, teknisi, atau pelanggan'}
           </span>
-          <button className="btn btn-primary" onClick={onSignup || onDemo}>
+          <button className="btn btn-primary" onClick={() => (onSignup || onDemo)()}>
             {onSignup ? 'Daftar' : 'Buka contoh'}
           </button>
         </div>
@@ -369,35 +384,60 @@ export function Landing({ price, onSignup, onDemo }) {
 
       <section className="l-section" id="paket">
         <div className="wrap">
-          <Heading icon={Package} label="Paket" first="Satu paket" second="untuk satu toko" />
-          <div className="plan">
-            <span className="plan-badge">Langganan bulanan</span>
-            <div>
-              <h3>MejaServis untuk satu toko servis</h3>
-              <p>Semua fitur di halaman ini, dengan halaman servis dan toko online atas nama toko Anda.</p>
-              <strong>{money(price)} per bulan</strong>
-              <p>
-                Harga untuk satu toko.
-              </p>
-              {onSignup ? demo('btn-primary btn-full') : ask('btn-primary btn-full')}
-            </div>
-            <div className="plan-list">
-              <b>Yang didapat toko Anda</b>
-              <ul>
-                {included.map(([Icon, text]) => (
-                  <li key={text}>
-                    <i aria-hidden="true"><Icon /></i> {text}
-                  </li>
-                ))}
-              </ul>
-            </div>
+          <Heading icon={Package} label="Paket" first="Pilih paket" second="sesuai besar toko Anda" />
+          <div className="plan-switch" role="group" aria-label="Lama sewa">
+            <button aria-pressed={!year} onClick={() => setBilling('month')}>
+              1 bulan
+            </button>
+            <button aria-pressed={year} onClick={() => setBilling('year')}>
+              1 tahun <em>Bayar 10 bulan</em>
+            </button>
+          </div>
+          <div className="plans">
+            {plans.map(({ id, badge, text, yes, no }) => (
+              <div className={`plan plan-${id}`} key={id}>
+                <span className="plan-badge">{badge}</span>
+                <h3>Paket {planNames[id]}</h3>
+                <p>{text}</p>
+                <strong>
+                  {money(planPrice(prices, id, billing))} <small>per {year ? 'tahun' : 'bulan'}</small>
+                </strong>
+                <p className="plan-save">
+                  {year ? (
+                    <>
+                      <s>{money(prices[id] * 12)}</s> <b>Hemat {money(prices[id] * 2)}</b>
+                    </>
+                  ) : (
+                    'Untuk satu toko, tanpa biaya per transaksi'
+                  )}
+                </p>
+                <button className={`btn btn-large btn-full ${id === 'full' ? 'btn-primary' : 'l-dark'}`} onClick={() => (onSignup || onDemo)({ plan: id, billing })}>
+                  {onSignup ? `Pilih ${planNames[id]}` : 'Lihat contoh toko'}
+                </button>
+                <ul>
+                  {yes.map((item) => (
+                    <li key={item}>
+                      <Check size={20} /> {item}
+                    </li>
+                  ))}
+                  {no.map((item) => (
+                    <li className="plan-no" key={item}>
+                      <X size={20} role="img" aria-label="Tidak termasuk" /> {item}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ))}
           </div>
           <div className="trial">
+            <Gift size={64} />
             <div>
-              <h3>{onSignup ? 'Ada yang ingin ditanyakan dulu?' : 'Coba dulu sebelum berlangganan'}</h3>
-              <p>{onSignup ? 'Tanyakan kebutuhan toko Anda lewat WhatsApp.' : 'Contoh toko berisi tiket, produk, dan laporan untuk dicoba.'}</p>
+              <h3>Coba paket Lengkap gratis 1 hari</h3>
+              <p>Dihitung sejak toko Anda aktif, jadi waktunya tidak habis saat tokonya masih kami siapkan.</p>
             </div>
-            {onSignup ? ask('l-dark') : demo('l-dark')}
+            <button className="btn btn-large l-dark" onClick={() => (onSignup || onDemo)({ plan: 'full', billing })}>
+              {onSignup ? 'Coba gratis' : 'Lihat contoh toko'}
+            </button>
           </div>
         </div>
       </section>

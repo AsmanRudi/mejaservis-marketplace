@@ -1,0 +1,58 @@
+// Ikon berwarna di client/public/icons. Namanya mengikuti lucide-react, yang tetap dipakai untuk tanda di tombol.
+const icon = (file) =>
+  function Icon({ size = 24 }) {
+    return <img className="icon" src={`/icons/${file}.svg`} alt="" width={size} height={size} />;
+  };
+
+export const AppWindow = icon('content-view');
+export const BarChart3 = icon('chart-multiple');
+export const BatteryCharging = icon('battery');
+export const Bell = icon('alert');
+export const Box = icon('box');
+export const Boxes = icon('toolbox');
+export const Building2 = icon('building-multiple');
+export const CalendarDays = icon('calendar');
+export const CalendarX = icon('calendar-cancel');
+export const Camera = icon('camera');
+export const CircleCheck = icon('checkmark-circle');
+export const CircleDollarSign = icon('coin-multiple');
+export const CircleHelp = icon('question-circle');
+export const ClipboardList = icon('clipboard-task');
+export const ClipboardPlus = icon('clipboard-text-edit');
+export const Clock3 = icon('clock');
+export const Database = icon('database');
+export const FileX = icon('notebook-question-mark');
+export const Gift = icon('gift');
+export const Globe = icon('globe');
+export const Headphones = icon('headphones');
+export const KeyRound = icon('vault');
+export const Landmark = icon('building-government');
+export const Laptop = icon('laptop');
+export const LayoutGrid = icon('puzzle-piece');
+export const ListChecks = icon('text-bullet-list-square');
+export const LockKeyhole = icon('lock-shield');
+export const Mail = icon('mail');
+export const MapPin = icon('location-ripple');
+export const MessageSquare = icon('chat-multiple');
+export const Package = icon('box');
+export const Palette = icon('design-ideas');
+export const PhoneCall = icon('headset');
+export const Plug = icon('plug');
+export const Pointer = icon('lightbulb');
+export const ReceiptText = icon('receipt');
+export const Route = icon('flag');
+export const Scale = icon('table');
+export const ShieldCheck = icon('shield-checkmark');
+export const ShoppingBag = icon('bag');
+export const ShoppingCart = icon('cart');
+export const Smartphone = icon('phone');
+export const Store = icon('building-store');
+export const Tablet = icon('tablet');
+export const TriangleAlert = icon('warning');
+export const Truck = icon('truck');
+export const User = icon('person');
+export const UserCog = icon('contact-card');
+export const UserRound = icon('person');
+export const Users = icon('people');
+export const Wallet = icon('coin-multiple');
+export const Wrench = icon('wrench-screwdriver');

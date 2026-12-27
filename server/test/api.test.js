@@ -788,6 +788,7 @@ test('sewa: daftar, aktifkan, tagih, bayar, dan hentikan toko', { skip }, async 
   assert.equal(nextMonth('2027-01-31', 31), '2027-02-28');
   assert.equal(nextMonth('2027-02-28', 31), '2027-03-31');
   assert.equal(nextMonth('2026-12-26', 26), '2027-01-26');
+  assert.equal(nextMonth('2028-02-29', 29, 12), '2029-02-28');
 
   const form = { storeName: 'Servis Uji', ownerName: 'Budi', phone: '0812 3456 7890', email: 'budi@uji.test', city: 'Padang' };
   assert.equal((await call('/platform/signup', { method: 'POST', body: { ...form, status: 'active' } })).status, 400);
@@ -804,7 +805,7 @@ test('sewa: daftar, aktifkan, tagih, bayar, dan hentikan toko', { skip }, async 
   await Promise.all([createDueInvoices(), createDueInvoices()]);
   let { invoices, tenants } = await panel();
   assert.equal(invoices.length, 1);
-  assert.equal(invoices[0].amount, 149000);
+  assert.equal(invoices[0].amount, 249000);
   assert.ok(invoices[0].dueDate > invoices[0].periodStart);
   assert.equal(tenants[0].keyHash, undefined);
   // Tagihan bulan kedua terbit tujuh hari sebelum masa sewanya mulai.
@@ -843,6 +844,63 @@ test('sewa: daftar, aktifkan, tagih, bayar, dan hentikan toko', { skip }, async 
     await setStatus('active');
     await call('/rent', { as: 'root' });
     assert.equal((await call('/services', { as: 'customer', method: 'POST', body: ticket() })).status, 201);
+  } finally {
+    delete process.env.RENT_URL;
+    delete process.env.RENT_KEY;
+  }
+});
+
+test('paket: coba gratis sehari, tahunan seharga sepuluh bulan, dan batas Dasar', { skip }, async () => {
+  const { createDueInvoices } = await import('../src/domain/rent.js');
+  const { Tenant } = await import('../src/models.js');
+  const root = (path, method, body) => call(path, { as: 'root', method, body });
+  assert.deepEqual((await call('/meta')).body.rentPrices, { basic: 199000, full: 249000 });
+  const form = { storeName: 'Servis Dasar', ownerName: 'Sari', phone: '081234567890', email: 'sari@uji.test', city: 'Padang' };
+  assert.equal((await call('/platform/signup', { method: 'POST', body: { ...form, plan: 'gratis' } })).status, 400);
+  assert.equal((await call('/platform/signup', { method: 'POST', body: { ...form, plan: 'basic', billing: 'year' } })).status, 201);
+  const mine = async () => {
+    const { tenants, invoices } = (await root('/platform/tenants')).body;
+    const tenant = tenants.find((t) => t.storeName === form.storeName);
+    return { tenant, invoices: invoices.filter((i) => i.tenantId === tenant._id) };
+  };
+  const { _id: id } = (await mine()).tenant;
+  const { key } = (await root(`/platform/tenants/${id}/activate`, 'POST', { address: 'https://dasar.test', trial: true })).body;
+  await createDueInvoices();
+  assert.equal((await mine()).invoices.length, 0);
+
+  Object.assign(process.env, { RENT_URL: origin, RENT_KEY: key });
+  const plan = async () => {
+    await root('/rent');
+    return (await call('/meta')).body.plan;
+  };
+  const staff = (n) => root('/admin/staff', 'POST', { name: `Pegawai ${n}`, email: `paket${n}@uji.test`, password: 'rahasia-uji', role: 'technician_internal' });
+  try {
+    assert.equal(await plan(), 'full');
+    assert.equal((await root('/admin/cash')).status, 200);
+    const extra = [await staff(1), await staff(2), await staff(3)];
+    assert.deepEqual(extra.map((r) => r.status), [201, 201, 201]);
+
+    // Sehari kemudian coba gratis habis: tagihan setahun terbit dan batas Dasar berlaku.
+    await Tenant.updateOne({ _id: id }, { $set: { trialEndsAt: new Date(Date.now() - 1000) } });
+    await createDueInvoices();
+    const { tenant, invoices } = await mine();
+    assert.deepEqual([invoices.length, invoices[0].amount, invoices[0].plan], [1, 1990000, 'basic']);
+    assert.equal(tenant.nextStart.slice(0, 4) - invoices[0].periodStart.slice(0, 4), 1);
+    assert.equal(await plan(), 'basic');
+    for (const [path, method] of [['/admin/cash'], ['/parts'], ['/parts', 'POST'], ['/admin/expenses', 'POST'], [`/services/${id}/parts`]])
+      assert.equal((await root(path, method, method && {})).status, 402);
+    assert.equal((await call('/parts')).status, 401);
+    assert.equal((await staff(4)).status, 402);
+    const status = (user, value) => root(`/admin/users/${user}/status`, 'PATCH', { status: value, reason: 'Uji batas paket' });
+    const last = extra[2].body.id;
+    assert.equal((await status(last, 'suspended')).status, 200);
+    assert.equal((await status(last, 'active')).status, 402);
+
+    assert.equal((await call(`/platform/tenants/${id}/plan`, { as: 'admin', method: 'POST', body: { plan: 'full', billing: 'month' } })).status, 403);
+    assert.equal((await root(`/platform/tenants/${id}/plan`, 'POST', { plan: 'full', billing: 'month' })).status, 204);
+    assert.equal(await plan(), 'full');
+    assert.equal((await status(last, 'active')).status, 200);
+    assert.equal((await mine()).invoices[0].amount, 1990000);
   } finally {
     delete process.env.RENT_URL;
     delete process.env.RENT_KEY;

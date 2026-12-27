@@ -126,9 +126,9 @@ body:has(.landing) {
 .pain .l-tag {
   margin-bottom: 1.25rem;
 }
-.l-tag svg {
-  width: 17px;
-  height: 17px;
+.l-tag :is(svg, .icon) {
+  width: 22px;
+  height: 22px;
 }
 .l-tag i {
   display: grid;
@@ -210,7 +210,7 @@ body:has(.landing) {
 .landing .l-dark:hover:not(:disabled) {
   background: #0d5b3e;
 }
-.landing :is(.l-hero, .l-night, .sim-stage, .plan) :focus-visible {
+.landing :is(.l-hero, .l-night, .sim-stage, .plan-full) :focus-visible {
   outline-color: #fff;
 }
 .scene {
@@ -365,7 +365,7 @@ body:has(.landing) {
   line-height: 1.35;
   animation: rise 0.7s 0.6s cubic-bezier(0.16, 1, 0.3, 1) backwards;
 }
-.hero-note svg {
+.hero-note :is(svg, .icon) {
   color: var(--accent);
 }
 @keyframes rise {
@@ -446,9 +446,9 @@ body:has(.landing) {
   font-weight: 700;
   white-space: nowrap;
 }
-.ticker svg {
+.ticker :is(svg, .icon) {
   display: block;
-  width: 20px;
+  width: 30px;
 }
 @keyframes slide {
   to {
@@ -580,11 +580,12 @@ body:has(.landing) {
   font-weight: 700;
 }
 .sim-more i {
+  flex: none;
   display: grid;
 }
-.sim-more svg {
-  width: 18px;
-  height: 18px;
+.sim-more :is(svg, .icon) {
+  width: 24px;
+  height: 24px;
 }
 .sim-more .sim-reset {
   border-color: var(--gold);
@@ -867,12 +868,15 @@ body:has(.landing) {
 .facts-row i {
   display: grid;
   place-items: center;
-  width: 60px;
-  height: 60px;
+  width: 72px;
+  height: 72px;
   margin-bottom: 0.3rem;
-  border-radius: 18px;
-  background: var(--night);
-  color: var(--gold);
+  border-radius: 20px;
+  background: var(--tint);
+}
+.facts-row .icon {
+  width: 42px;
+  height: 42px;
 }
 .facts-row b {
   font-size: 1.7rem;
@@ -916,8 +920,12 @@ body:has(.landing) {
   color: #fff;
 }
 .pain li i {
+  flex: none;
   margin-top: 0.1rem;
-  color: var(--gold);
+}
+:is(.pain li, .offers, .views) .icon {
+  width: 32px;
+  height: 32px;
 }
 .cure {
   align-self: start;
@@ -965,19 +973,19 @@ body:has(.landing) {
 .feature-grid i {
   display: grid;
   place-items: center;
-  width: 56px;
-  height: 56px;
+  width: 72px;
+  height: 72px;
   margin-bottom: 1.1rem;
-  border-radius: 16px;
+  border-radius: 20px;
   background: var(--tint);
   color: var(--accent);
   transition:
     background-color 0.3s,
     color 0.3s;
 }
-.feature-grid svg {
-  width: 27px;
-  height: 27px;
+.feature-grid :is(svg, .icon) {
+  width: 42px;
+  height: 42px;
 }
 .feature-grid li:hover i {
   background: var(--night);
@@ -1045,9 +1053,9 @@ body:has(.landing) {
   color: var(--accent);
   box-shadow: 0 20px 50px -14px rgb(10 122 79 / 30%);
 }
-.how-art svg {
-  width: 45%;
-  height: 45%;
+.how-art :is(svg, .icon) {
+  width: 56%;
+  height: 56%;
   stroke-width: 1.5;
 }
 .how li:nth-child(3) .how-art {
@@ -1136,7 +1144,7 @@ body:has(.landing) {
   align-items: center;
   gap: 0.6rem;
 }
-.versus svg {
+.versus :is(svg, .icon) {
   display: block;
   width: 20px;
 }
@@ -1167,14 +1175,51 @@ body:has(.landing) {
 }
 
 /* Paket */
+.plan-switch {
+  display: flex;
+  gap: 0.3rem;
+  width: fit-content;
+  margin: -1.5rem auto 3rem;
+  padding: 0.35rem;
+  border-radius: 999px;
+  background: var(--tint);
+}
+.plan-switch button {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 48px;
+  padding-inline: clamp(0.8rem, 3vw, 1.5rem);
+  border-radius: 999px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.plan-switch [aria-pressed='true'] {
+  background: #fff;
+  color: var(--accent);
+  box-shadow: 0 4px 14px rgb(10 122 79 / 18%);
+}
+.plan-switch em {
+  padding: 0.15rem 0.6rem;
+  border-radius: 999px;
+  background: var(--gold);
+  color: var(--gold-ink);
+  font-size: 0.8125rem;
+}
+.plans {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.75rem;
+}
 .plan {
   position: relative;
-  display: grid;
-  grid-template-columns: 1fr 1.1fr;
-  gap: 2rem 2.5rem;
-  padding: 3rem 2.5rem 2.5rem;
-  border: 2px solid var(--gold);
+  padding: 3rem 2.25rem 2.25rem;
+  border: 2px solid var(--line);
   border-radius: 28px;
+  background: #fff;
+}
+.plan-full {
+  border-color: var(--gold);
   background:
     radial-gradient(120% 140% at 0 0, rgb(250 204 21 / 16%), transparent 45%),
     linear-gradient(140deg, #052e1f, #075a3d);
@@ -1188,56 +1233,70 @@ body:has(.landing) {
   translate: -50% -50%;
   padding: 0.4rem 1.4rem;
   border-radius: 999px;
-  background: var(--gold);
-  color: var(--gold-ink);
+  background: var(--accent);
+  color: #fff;
   font-size: 0.9375rem;
   font-weight: 800;
   white-space: nowrap;
 }
+.plan-full .plan-badge {
+  background: var(--gold);
+  color: var(--gold-ink);
+}
 .plan h3 {
-  margin-bottom: 0.8rem;
+  margin-bottom: 0.4rem;
   font-size: 1.65rem;
   font-weight: 900;
-  color: #fff;
 }
 .plan strong {
   display: block;
-  margin-top: 1.2rem;
-  font-size: 2.4rem;
+  margin-top: 1.4rem;
+  font-size: 2.6rem;
   font-weight: 900;
   line-height: 1.2;
   letter-spacing: -0.045em;
+  color: var(--accent);
+}
+.plan small {
+  font-size: 1rem;
+  font-weight: 700;
+  letter-spacing: 0;
+}
+.plan-full :is(h3, li, small) {
+  color: #fff;
+}
+.plan-full :is(strong, svg, .plan-save b) {
   color: var(--gold);
+}
+.plan-basic p {
+  color: var(--muted);
+}
+.plan-save {
+  min-height: 1.7em;
 }
 .plan .btn {
-  margin-top: 1.4rem;
+  margin-block: 1.4rem 1.8rem;
 }
-.plan-list {
-  padding: 1.6rem 1.5rem;
-  border: 1px solid rgb(167 243 208 / 28%);
-  border-radius: 22px;
-  background: rgb(255 255 255 / 8%);
-}
-.plan-list > b {
-  color: var(--gold);
-}
-.plan-list ul {
+.plan ul {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 1.3rem 1rem;
-  margin-top: 1.2rem;
+  gap: 0.85rem;
+  padding-top: 1.6rem;
+  border-top: 1px solid rgb(120 170 148 / 35%);
   list-style: none;
 }
-.plan-list svg {
-  display: block;
-  width: 21px;
-  color: var(--gold);
-}
-.plan-list li {
+.plan li {
   display: flex;
   gap: 0.7rem;
+  font-weight: 600;
   line-height: 1.45;
-  color: #fff;
+}
+.plan svg {
+  margin-top: 0.1rem;
+  color: var(--accent);
+}
+.plan .plan-no,
+.plan-no svg {
+  color: var(--muted);
 }
 .trial {
   display: flex;
@@ -1404,7 +1463,7 @@ body:has(.landing) .site-footer small {
   .offers,
   .sim-panel,
   .pain,
-  .plan,
+  .plans,
   .how li {
     grid-template-columns: minmax(0, 1fr);
   }

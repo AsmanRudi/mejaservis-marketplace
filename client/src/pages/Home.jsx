@@ -1,5 +1,6 @@
 import { useContext } from 'react';
-import { ArrowRight, MessageCircle, Wrench } from 'lucide-react';
+import { ArrowRight, MessageCircle } from 'lucide-react';
+import { Wrench } from '../icons.jsx';
 import { deviceTypes, money, waLink } from '../lib.js';
 import { ProductCard } from './Shop.jsx';
 import { BenchScene } from '../BenchScene.jsx';

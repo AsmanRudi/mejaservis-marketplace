@@ -82,6 +82,10 @@ export const date = (value) =>
 export const dateTime = (value) =>
   new Date(value).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
 // Nomor MejaServis untuk calon penyewa, bukan nomor toko.
+// Paket sewa. Setahun dibayar seharga sepuluh bulan, sama dengan hitungan server.
+export const planNames = { basic: 'Dasar', full: 'Lengkap' };
+export const planPrice = (prices, plan, billing) => prices[plan] * (billing === 'year' ? 10 : 1);
+export const planText = ({ plan, billing }) => `Paket ${planNames[plan]}, dibayar per ${billing === 'year' ? 'tahun' : 'bulan'}`;
 export const providerPhone = '082388587200';
 export const waLink = (phone, text = '') =>
   `https://wa.me/${phone.replace(/\D/g, '').replace(/^0/, '62')}${text ? `?text=${encodeURIComponent(text)}` : ''}`;
@@ -197,6 +201,8 @@ const pages = [
   'intake',
   'tickets',
   'staff',
+  'cash',
+  'parts',
   'rent',
   'warranty',
   'privacy',

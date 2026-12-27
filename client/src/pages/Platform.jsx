@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Plus, ReceiptText, Store } from 'lucide-react';
-import { attempt, date, dateTime, money, shortId, waLink } from '../lib.js';
+import { Plus } from 'lucide-react';
+import { ReceiptText, Store } from '../icons.jsx';
+import { attempt, date, dateTime, money, planNames, planPrice, planText, providerPhone, shortId, waLink } from '../lib.js';
 import { Empty, Field, Loading, Modal, PageTitle, Panel, Pill, Row, Stats, ask, useLoad } from '../ui.jsx';
 
 const invoicePill = (i) =>
@@ -16,10 +17,20 @@ const invoicePill = (i) =>
     <Pill status="pending">Belum dibayar</Pill>
   );
 const period = (i) => `${date(i.periodStart)} sampai ${date(i.periodEnd)}`;
+const planFields = (prices, { plan = 'full', billing = 'month' } = {}) => [
+  {
+    name: 'plan',
+    label: 'Paket',
+    value: plan,
+    options: Object.fromEntries(Object.entries(planNames).map(([id, name]) => [id, `${name}, ${money(prices[id])} per bulan`])),
+  },
+  { name: 'billing', label: 'Pembayaran', value: billing, options: { month: 'Setiap bulan', year: 'Setahun, seharga 10 bulan' } },
+];
+const inTrial = (t) => new Date(t.trialEndsAt || 0) > new Date();
 const isOpen = (i) => ['unpaid', 'reported'].includes(i.status);
 
 // Formulir calon penyewa. Dipakai pengunjung halaman promosi dan pengelola MejaServis.
-export function TenantForm({ apiCall, path, method = 'POST', tenant = {}, title, text, confirm, onDone }) {
+export function TenantForm({ apiCall, path, method = 'POST', tenant = {}, prices, choice, title, text, confirm, onDone }) {
   const [form, setForm] = useState({
     storeName: tenant.storeName || '',
     ownerName: tenant.ownerName || '',
@@ -27,6 +38,7 @@ export function TenantForm({ apiCall, path, method = 'POST', tenant = {}, title,
     email: tenant.email || '',
     city: tenant.city || '',
     note: tenant.note || '',
+    ...(prices && { plan: 'full', billing: 'month', ...choice }),
   });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -46,6 +58,16 @@ export function TenantForm({ apiCall, path, method = 'POST', tenant = {}, title,
         <h2>{title}</h2>
         {text && <p>{text}</p>}
       </div>
+      {prices && (
+        <>
+          {planFields(prices).map(({ name, value: _value, ...props }) => (
+            <div key={name}>{field(name, props)}</div>
+          ))}
+          <p className="note">
+            Biaya sewa <b>{money(planPrice(prices, form.plan, form.billing))}</b> per {form.billing === 'year' ? 'tahun' : 'bulan'}. 1 hari pertama gratis.
+          </p>
+        </>
+      )}
       {field('storeName', { label: 'Nama toko', minLength: 2, maxLength: 80, autoComplete: 'organization', required: true })}
       {field('ownerName', { label: 'Nama pemilik', minLength: 2, maxLength: 80, autoComplete: 'name', required: true })}
       {field('phone', {
@@ -72,7 +94,7 @@ export function TenantForm({ apiCall, path, method = 'POST', tenant = {}, title,
   );
 }
 
-export function SignupForm({ apiCall, price, onClose }) {
+export function SignupForm({ apiCall, prices, choice, onClose }) {
   const [sent, setSent] = useState(false);
   return sent ? (
     <div className="stack">
@@ -89,7 +111,9 @@ export function SignupForm({ apiCall, price, onClose }) {
       apiCall={apiCall}
       path="/platform/signup"
       title="Daftarkan toko Anda"
-      text={`Sewa ${money(price)} per bulan untuk satu toko. Tagihan pertama terbit setelah toko Anda aktif. Data ini dipakai untuk menghubungi Anda soal sewa.`}
+      prices={prices}
+      choice={choice}
+      text="Coba semua fitur paket Lengkap gratis 1 hari, dihitung sejak toko Anda aktif. Setelah itu tagihan pertama terbit. Data ini dipakai untuk menghubungi Anda soal sewa."
       confirm="Kirim pendaftaran"
       onDone={() => setSent(true)}
     />
@@ -110,6 +134,7 @@ export function TenantsHome({ apiCall, notify }) {
   if (error) return <p className="error" role="alert">{error}</p>;
   if (!data) return <Loading />;
   const { tenants, invoices, settings } = data;
+  const prices = { basic: settings.priceBasic, full: settings.priceFull };
   const names = Object.fromEntries(tenants.map((t) => [t._id, t]));
   const open = invoices.filter(isOpen);
   const run = (path, body, done) =>
@@ -125,14 +150,25 @@ export function TenantsHome({ apiCall, notify }) {
   async function activate(t) {
     const values = await ask({
       title: `Aktifkan ${t.storeName}`,
-      text: `Pasang dulu tokonya di server, lalu isi alamatnya di sini. Tagihan pertama ${money(settings.price)} langsung terbit.`,
+      text: `Pasang dulu tokonya di server, lalu isi alamatnya di sini. Dengan coba gratis, semua fitur terbuka 1 hari dan tagihan pertama terbit sesudahnya. Tanpa coba gratis, tagihan langsung terbit.`,
       fields: [
+        ...planFields(prices, t),
+        { name: 'trial', label: 'Beri coba gratis 1 hari', type: 'checkbox', value: true },
         { name: 'address', label: 'Alamat web toko', type: 'url', placeholder: 'https://', maxLength: 200, required: true },
         { name: 'startDate', label: 'Sewa mulai tanggal', type: 'date', value: new Date().toLocaleDateString('en-CA'), required: true },
       ],
       confirm: 'Aktifkan toko',
     });
     if (values) await run(`tenants/${t._id}/activate`, values, `${t.storeName} aktif.`);
+  }
+  async function changePlan(t) {
+    const values = await ask({
+      title: `Paket ${t.storeName}`,
+      text: 'Menu toko berubah dalam sepuluh menit. Harga baru dipakai pada tagihan berikutnya. Data toko tidak dihapus.',
+      fields: planFields(prices, t),
+      confirm: 'Simpan paket',
+    });
+    if (values) await run(`tenants/${t._id}/plan`, values, 'Paket toko disimpan.');
   }
   async function setStatus(t, status) {
     const [title, text, confirm] = {
@@ -199,7 +235,7 @@ export function TenantsHome({ apiCall, notify }) {
               key={t._id}
               icon={Store}
               title={t.storeName}
-              text={[t.ownerName, t.phone, t.city].join(', ')}
+              text={`${planText({ plan: 'full', billing: 'month', ...t })}${inTrial(t) ? `, coba gratis sampai ${dateTime(t.trialEndsAt)}` : ''}. ${[t.ownerName, t.phone, t.city].join(', ')}`}
               note={
                 t.status === 'new'
                   ? `Mendaftar ${date(t.createdAt)}${t.note ? `. ${t.note}` : ''}`
@@ -227,6 +263,11 @@ export function TenantsHome({ apiCall, notify }) {
               <button className="link" onClick={() => setForm(t)}>
                 Ubah
               </button>
+              {t.status !== 'ended' && (
+                <button className="link" onClick={() => changePlan(t)}>
+                  Ganti paket
+                </button>
+              )}
               {t.status === 'active' && (
                 <button className="link link-danger" onClick={() => setStatus(t, 'suspended')}>
                   Hentikan sementara
@@ -258,7 +299,7 @@ export function TenantsHome({ apiCall, notify }) {
             <Row
               key={i._id}
               title={`${names[i.tenantId]?.storeName}, ${money(i.amount)}`}
-              text={period(i)}
+              text={`${i.plan ? `${planText(i)}. ` : ''}${period(i)}`}
               note={i.status === 'paid' ? `Lunas ${date(i.paidAt)}` : `Jatuh tempo ${date(i.dueDate)}, tagihan ${shortId(i._id)}`}
             >
               {invoicePill(i)}
@@ -291,6 +332,7 @@ export function TenantsHome({ apiCall, notify }) {
           <TenantForm
             apiCall={apiCall}
             tenant={form}
+            prices={form._id ? undefined : prices}
             path={form._id ? `/platform/tenants/${form._id}` : '/platform/tenants'}
             method={form._id ? 'PATCH' : 'POST'}
             title={form._id ? 'Ubah data toko' : 'Tambah toko'}
@@ -346,7 +388,7 @@ function RentSettings({ settings, apiCall, notify, onSaved }) {
           async () => {
             await apiCall('/platform/settings', {
               method: 'PUT',
-              body: { ...form, price: Number(form.price), invoiceDays: Number(form.invoiceDays) },
+              body: { ...form, priceBasic: Number(form.priceBasic), priceFull: Number(form.priceFull), invoiceDays: Number(form.invoiceDays) },
             });
             await onSaved();
           },
@@ -355,7 +397,10 @@ function RentSettings({ settings, apiCall, notify, onSaved }) {
       }}
     >
       <div className="form-row">
-        {field('price', { label: 'Harga sewa per bulan (Rp)', type: 'number', min: 1000, max: 100000000, required: true, hint: 'Berlaku untuk tagihan berikutnya dan halaman depan.' })}
+        {field('priceBasic', { label: 'Paket Dasar per bulan (Rp)', type: 'number', min: 1000, max: 100000000, required: true, hint: 'Berlaku untuk tagihan berikutnya dan halaman depan.' })}
+        {field('priceFull', { label: 'Paket Lengkap per bulan (Rp)', type: 'number', min: 1000, max: 100000000, required: true, hint: 'Harga setahun dihitung sendiri, yaitu 10 kali harga bulanan.' })}
+      </div>
+      <div className="form-row">
         {field('invoiceDays', { label: 'Tagihan terbit berapa hari sebelumnya', type: 'number', min: 1, max: 28, required: true, hint: 'Dihitung dari awal masa sewa berikutnya.' })}
       </div>
       <div className="form-row">
@@ -403,6 +448,23 @@ export function RentPage({ apiCall, notify }) {
           {data.status !== 'active' && data.status && (
             <p className="error">Toko sedang dihentikan sementara. Data tetap bisa dibaca, tetapi tidak bisa ditambah. Lunasi tagihan lalu hubungi MejaServis.</p>
           )}
+          {data.plan && (
+            <Panel title={planText(data)}>
+              <p>
+                {inTrial(data)
+                  ? `Semua fitur terbuka gratis sampai ${dateTime(data.trialEndsAt)}. Setelah itu tagihan pertama terbit.`
+                  : data.plan === 'basic'
+                    ? 'Paket Lengkap menambah Suku cadang, Kas, untung tiap servis, karyawan tanpa batas, dan menghapus iklan MejaServis.'
+                    : 'Semua fitur terbuka.'}
+              </p>
+              <p>
+                <b>{money(planPrice(data.prices, data.plan, data.billing))}</b> per {data.billing === 'year' ? 'tahun' : 'bulan'}
+              </p>
+              <a className="btn" href={waLink(providerPhone, 'Halo, saya ingin mengganti paket sewa MejaServis untuk toko saya.')} target="_blank" rel="noreferrer">
+                Ganti paket lewat WhatsApp
+              </a>
+            </Panel>
+          )}
           <Panel title="Cara membayar">
             {data.bankAccountNumber ? (
               <p>
@@ -413,12 +475,12 @@ export function RentPage({ apiCall, notify }) {
             )}
           </Panel>
           <Panel title="Tagihan">
-            {!data.invoices?.length && <Empty icon={ReceiptText} title="Belum ada tagihan" text="Tagihan bulanan terbit sendiri." />}
+            {!data.invoices?.length && <Empty icon={ReceiptText} title="Belum ada tagihan" text="Tagihan terbit sendiri." />}
             {data.invoices?.map((i) => (
               <Row
                 key={i._id}
                 title={money(i.amount)}
-                text={period(i)}
+                text={`${i.plan ? `${planText(i)}. ` : ''}${period(i)}`}
                 note={i.status === 'paid' ? `Lunas ${date(i.paidAt)}` : `Jatuh tempo ${date(i.dueDate)}, tagihan ${shortId(i._id)}`}
               >
                 {invoicePill(i)}

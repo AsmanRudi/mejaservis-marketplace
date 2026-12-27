@@ -1,5 +1,6 @@
 import { useContext, useEffect, useState } from 'react';
-import { ArrowRight, Minus, Plus, Search, ShoppingBag, Truck } from 'lucide-react';
+import { ArrowRight, Minus, Plus, Search } from 'lucide-react';
+import { ShoppingBag, Truck } from '../icons.jsx';
 import { attempt, date, dateTime, money, paymentLabels, paymentMethods, shortId, statuses } from '../lib.js';
 import { Empty, Field, List, Loading, PageTitle, Panel, Pill, ProductPhoto, StoreContext, ask, isAdminRole, useLoad } from '../ui.jsx';
 import { Chat } from './Services.jsx';

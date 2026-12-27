@@ -15,29 +15,49 @@ const hash = (key) => createHash('sha256').update(key).digest('hex');
 const today = () => new Date(Date.now() + 7 * 3600e3).toISOString().slice(0, 10);
 const addDays = (day, count) => new Date(Date.parse(day) + count * 864e5).toISOString().slice(0, 10);
 // Tanggal 31 menjadi akhir bulan pada bulan pendek, lalu kembali ke 31.
-export function nextMonth(day, anchor) {
+export function nextMonth(day, anchor, months = 1) {
   const [year, month] = day.split('-').map(Number);
-  const last = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
-  return new Date(Date.UTC(year, month, Math.min(anchor, last))).toISOString().slice(0, 10);
+  const target = month - 1 + months;
+  const last = new Date(Date.UTC(year, target + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(year, target, Math.min(anchor, last))).toISOString().slice(0, 10);
 }
 
-const defaults = { price: 149000, invoiceDays: 7, bankName: '', bankAccountNumber: '', bankAccountHolder: '' };
-const settings = async () => ({ ...defaults, ...(await Config.findOne({ key: 'rent' }).lean())?.value });
+const planNames = { basic: 'Dasar', full: 'Lengkap' };
+// Bayar setahun seharga sepuluh bulan.
+const billings = { month: { months: 1, paid: 1, label: 'bulanan' }, year: { months: 12, paid: 10, label: 'tahunan' } };
+const TRIAL_MS = 24 * 3600e3;
+const BASIC_STAFF = 2;
+const defaults = { priceBasic: 199000, priceFull: 249000, invoiceDays: 7, bankName: '', bankAccountNumber: '', bankAccountHolder: '' };
+const settings = async () => {
+  const saved = (await Config.findOne({ key: 'rent' }).lean())?.value || {};
+  return Object.fromEntries(Object.entries(defaults).map(([key, value]) => [key, saved[key] ?? value]));
+};
 // Alamat situs MejaServis untuk iklan di kaki halaman toko.
 export const providerUrl = () =>
   !isPlatform() && /^https?:\/\//.test(process.env.RENT_URL || '')
     ? process.env.RENT_URL.replace(/\/+$/, '')
     : null;
-export const rentPrice = async () => (await settings()).price;
+export const rentPrices = async () => {
+  const { priceBasic, priceFull } = await settings();
+  return { basic: priceBasic, full: priceFull };
+};
 const rupiah = (value) => `Rp${value.toLocaleString('id-ID')}`;
 
+// Toko yang disewa sebelum ada dua paket memakai Lengkap.
+const chosen = ({ plan = 'full', billing = 'month' }) => ({ plan, billing });
+
 export async function createDueInvoices(now = today()) {
-  const { price, invoiceDays } = await settings();
+  const { invoiceDays } = await settings();
+  const prices = await rentPrices();
   const limit = addDays(now, invoiceDays);
-  for (const tenant of await Tenant.find({ status: 'active', nextStart: { $lte: limit } }).lean()) {
+  // Selama coba gratis belum ada tagihan.
+  const due = { status: 'active', nextStart: { $lte: limit }, trialEndsAt: { $not: { $gt: new Date() } } };
+  for (const tenant of await Tenant.find(due).lean()) {
+    const { plan, billing } = chosen(tenant);
+    const amount = prices[plan] * billings[billing].paid;
     let start = tenant.nextStart;
     while (start <= limit) {
-      const next = nextMonth(start, tenant.anchorDay);
+      const next = nextMonth(start, tenant.anchorDay, billings[billing].months);
       const dueDate = start > tenant.firstDue ? start : tenant.firstDue;
       try {
         await RentInvoice.create({
@@ -45,14 +65,16 @@ export async function createDueInvoices(now = today()) {
           periodStart: start,
           periodEnd: addDays(next, -1),
           dueDate,
-          amount: price,
+          amount,
+          plan,
+          billing,
           status: 'unpaid',
         });
         if (emailEnabled())
           await sendEmail({
             to: tenant.email,
             subject: `Tagihan sewa MejaServis ${tenant.storeName}`,
-            text: `Tagihan sewa ${tenant.storeName} sebesar ${rupiah(price)} jatuh tempo ${dueDate}. Rincian dan nomor rekening ada di menu Tagihan sewa di aplikasi toko Anda.`,
+            text: `Tagihan sewa ${tenant.storeName} (paket ${planNames[plan]}, ${billings[billing].label}) sebesar ${rupiah(amount)} jatuh tempo ${dueDate}. Rincian dan nomor rekening ada di menu Tagihan sewa di aplikasi toko Anda.`,
           }).catch((error) => console.warn(`[rent] Email tagihan gagal: ${error.message}`));
       } catch (error) {
         // Masa sewa ini sudah ditagih oleh pemeriksaan lain yang berjalan bersamaan.
@@ -67,6 +89,22 @@ export async function createDueInvoices(now = today()) {
 // Keadaan sewa toko ini menurut laporan terakhir dari MejaServis.
 let rent = null;
 export const rentStatus = () => (isLinked() ? rent?.status || 'active' : null);
+// Paket yang berlaku di toko ini. Toko yang belum terhubung tidak dibatasi.
+export const shopPlan = () =>
+  isLinked() && rent?.plan === 'basic' && !(new Date(rent.trialEndsAt || 0) > new Date()) ? 'basic' : 'full';
+export const fullPlan = (_req, res, next) =>
+  shopPlan() === 'full' ? next() : res.status(402).json({ error: 'Bagian ini ada di paket Lengkap. Pemilik toko bisa pindah paket dari menu Tagihan sewa.' });
+// Pesan penolakan bila satu karyawan aktif lagi melewati batas paket Dasar.
+export async function staffLimit() {
+  if (shopPlan() === 'full') return null;
+  const staff = await Account.countDocuments({
+    roles: { $in: ['technician_internal', 'admin'], $ne: 'super_admin' },
+    status: { $ne: 'suspended' },
+  });
+  return staff < BASIC_STAFF
+    ? null
+    : `Paket Dasar memuat ${BASIC_STAFF} karyawan aktif. Nonaktifkan salah satu, atau pindah ke paket Lengkap dari menu Tagihan sewa.`;
+}
 async function callPlatform(path, body) {
   const response = await fetch(`${process.env.RENT_URL.replace(/\/+$/, '')}/api/platform/${path}`, {
     method: 'POST',
@@ -124,6 +162,11 @@ const tenantInput = z
     note: text(500).optional(),
   })
   .strict();
+const planInput = z.object({ plan: z.enum(['basic', 'full']), billing: z.enum(['month', 'year']) }).strict();
+const signupInput = tenantInput.extend({
+  plan: planInput.shape.plan.default('full'),
+  billing: planInput.shape.billing.default('month'),
+});
 const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine((v) => !Number.isNaN(Date.parse(v)));
 
 export function registerRentRoutes(app, { requireAuth, allow }) {
@@ -168,10 +211,12 @@ export function registerRentRoutes(app, { requireAuth, allow }) {
     }));
   };
   const tenantView = async (tenant) => {
-    const { price, bankName, bankAccountNumber, bankAccountHolder } = await settings();
+    const { bankName, bankAccountNumber, bankAccountHolder } = await settings();
     return {
       status: tenant.status,
-      price,
+      ...chosen(tenant),
+      trialEndsAt: tenant.trialEndsAt || null,
+      prices: await rentPrices(),
       bankName,
       bankAccountNumber,
       bankAccountHolder,
@@ -214,8 +259,8 @@ export function registerRentRoutes(app, { requireAuth, allow }) {
     '/api/platform/signup',
     limiter({ windowMs: 60 * 60 * 1000, limit: 10 }, 'Terlalu banyak pendaftaran. Coba lagi dalam satu jam.'),
     async (req, res) => {
-      const tenant = await Tenant.create({ ...tenantInput.parse(req.body), status: 'new', source: 'form' });
-      await notifyAdmins('tenant', `${tenant.get('storeName')} mendaftar sebagai penyewa.`);
+      const tenant = await Tenant.create({ ...signupInput.parse(req.body), status: 'new', source: 'form' });
+      await notifyAdmins('tenant', `${tenant.get('storeName')} mendaftar paket ${planNames[tenant.get('plan')]}.`);
       res.status(201).json({ received: true });
     }
   );
@@ -230,7 +275,7 @@ export function registerRentRoutes(app, { requireAuth, allow }) {
     res.json({ tenants, invoices: [...open, ...closed], settings: value, now: new Date() });
   });
   app.post('/api/platform/tenants', ...owner, async (req, res) => {
-    const tenant = await Tenant.create({ ...tenantInput.parse(req.body), status: 'new', source: 'manual' });
+    const tenant = await Tenant.create({ ...signupInput.parse(req.body), status: 'new', source: 'manual' });
     await audit(req.user.id, 'tenant_added', 'Tenant', tenant.id);
     res.status(201).json(tenant);
   });
@@ -245,10 +290,17 @@ export function registerRentRoutes(app, { requireAuth, allow }) {
     return { key, keyHash: hash(key) };
   };
   app.post('/api/platform/tenants/:id/activate', ...owner, async (req, res) => {
-    const { address, startDate } = z
-      .object({ address: text(200).url().regex(/^https?:\/\//), startDate: day.default(today()) })
-      .strict()
+    const { address, startDate, trial, plan, billing } = planInput
+      .partial()
+      .extend({
+        address: text(200).url().regex(/^https?:\/\//),
+        startDate: day.default(today()),
+        trial: z.boolean().default(false),
+      })
       .parse(req.body);
+    // Coba gratis dihitung sejak toko diaktifkan, jadi sewanya paling cepat mulai besok.
+    const earliest = addDays(today(), trial ? 1 : 0);
+    const start = trial && startDate < earliest ? earliest : startDate;
     const { key, keyHash } = newKey();
     const { invoiceDays } = await settings();
     const tenant = await Tenant.findOneAndUpdate(
@@ -259,10 +311,13 @@ export function registerRentRoutes(app, { requireAuth, allow }) {
           address,
           keyHash,
           activatedAt: new Date(),
-          nextStart: startDate,
-          anchorDay: Number(startDate.slice(8)),
-          // Tagihan pertama terbit hari ini, jadi pemilik toko tetap punya waktu membayar.
-          firstDue: addDays(today(), invoiceDays),
+          ...(plan && { plan }),
+          ...(billing && { billing }),
+          trialEndsAt: trial ? new Date(Date.now() + TRIAL_MS) : null,
+          nextStart: start,
+          anchorDay: Number(start.slice(8)),
+          // Tagihan pertama terbit di awal sewa, jadi pemilik toko tetap punya waktu membayar.
+          firstDue: addDays(earliest, invoiceDays),
         },
       }
     );
@@ -270,6 +325,14 @@ export function registerRentRoutes(app, { requireAuth, allow }) {
     await createDueInvoices();
     await audit(req.user.id, 'tenant_activated', 'Tenant', tenant.id);
     res.json({ key });
+  });
+  // Menu toko mengikuti dalam sepuluh menit; harga baru dipakai pada tagihan berikutnya.
+  app.post('/api/platform/tenants/:id/plan', ...owner, async (req, res) => {
+    const input = planInput.parse(req.body);
+    const tenant = await Tenant.findByIdAndUpdate(req.params.id, { $set: input });
+    if (!tenant) return res.status(404).json({ error: 'Toko tidak ditemukan.' });
+    await audit(req.user.id, 'tenant_plan_changed', 'Tenant', tenant.id, input);
+    res.status(204).end();
   });
   app.post('/api/platform/tenants/:id/key', ...owner, async (req, res) => {
     const { key, keyHash } = newKey();
@@ -314,7 +377,8 @@ export function registerRentRoutes(app, { requireAuth, allow }) {
   app.put('/api/platform/settings', ...owner, async (req, res) => {
     const value = z
       .object({
-        price: z.number().int().min(1000).max(100000000),
+        priceBasic: z.number().int().min(1000).max(100000000),
+        priceFull: z.number().int().min(1000).max(100000000),
         invoiceDays: z.number().int().min(1).max(28),
         bankName: text(60),
         bankAccountNumber: text(40).regex(/^[0-9 -]*$/),

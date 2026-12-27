@@ -1,6 +1,7 @@
 import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
 import { io } from 'socket.io-client';
-import { Bell, Menu, ShoppingCart } from 'lucide-react';
+import { Menu } from 'lucide-react';
+import { Bell, ShoppingCart } from './icons.jsx';
 import { API, attempt, demoAccounts, initials, pageFromHash, readSession } from './lib.js';
 import {
   AskHost,
@@ -55,7 +56,7 @@ const gates = {
   parts: ['Suku cadang', 'Masuk sebagai pemilik atau admin toko.'],
   rent: ['Tagihan sewa', 'Masuk sebagai pemilik toko.'],
 };
-const roleNav = (role, { platform, rentStatus } = {}) =>
+const roleNav = (role, { platform, rentStatus, plan } = {}) =>
   platform
     ? []
     : role === 'seller'
@@ -72,8 +73,7 @@ const roleNav = (role, { platform, rentStatus } = {}) =>
               ['tickets', 'Daftar servis'],
               ['products', 'Barang'],
               ['orders', 'Pesanan'],
-              ['parts', 'Suku cadang'],
-              ['cash', 'Kas'],
+              ...(plan === 'basic' ? [] : [['parts', 'Suku cadang'], ['cash', 'Kas']]),
               ['staff', 'Karyawan'],
               ['admin', 'Kelola toko'],
               ...(rentStatus && role === 'super_admin' ? [['rent', 'Tagihan sewa']] : []),
@@ -361,6 +361,16 @@ function App() {
       <Empty title="Halaman ini untuk pengelola toko" text="Pilih peran yang sesuai di Ringkasan bila akun Anda memilikinya." />
     </div>
   );
+  const fullPlan = meta?.plan === 'basic' && (
+    <div className="page">
+      <Empty
+        title="Bagian ini ada di paket Lengkap"
+        text="Toko ini memakai paket Dasar. Catatan suku cadang dan kas yang sudah ada tetap tersimpan."
+        action={role === 'super_admin' ? 'Lihat paket' : undefined}
+        onAction={() => go('rent')}
+      />
+    </div>
+  );
   const content = {
     home: () =>
       !meta ? (
@@ -390,8 +400,8 @@ function App() {
         />
       ) : (
         <Landing
-          price={meta.rentPrice}
-          onSignup={platform ? () => setModal({ type: 'signup' }) : undefined}
+          prices={meta.rentPrices}
+          onSignup={platform ? (choice) => setModal({ type: 'signup', choice }) : undefined}
           onDemo={() => (demoAccounts.length ? login() : go('services'))}
         />
       ),
@@ -483,8 +493,8 @@ function App() {
       ) : (
         staffOnly
       ),
-    cash: () => (isAdminRole(role) ? <CashPage {...shared} onService={openService} /> : staffOnly),
-    parts: () => (isAdminRole(role) ? <PartsPage {...shared} /> : staffOnly),
+    cash: () => (isAdminRole(role) ? fullPlan || <CashPage {...shared} onService={openService} /> : staffOnly),
+    parts: () => (isAdminRole(role) ? fullPlan || <PartsPage {...shared} /> : staffOnly),
     staff: () => (isAdminRole(role) ? <StaffPage {...shared} /> : staffOnly),
     rent: () => (role === 'super_admin' ? <RentPage {...shared} /> : staffOnly),
     warranty: () => <WarrantyPage {...shared} />,
@@ -492,7 +502,7 @@ function App() {
   const gate = !user && gates[activePage];
 
   return (
-    <StoreContext.Provider value={store}>
+    <StoreContext.Provider value={{ ...store, plan: meta?.plan }}>
       <a className="skip" href="#isi" onClick={(e) => { e.preventDefault(); document.getElementById('isi').focus(); }}>
         Langsung ke isi
       </a>
@@ -581,7 +591,7 @@ function App() {
           </Suspense>
         </ErrorBoundary>
       </main>
-      <Footer onNavigate={go} platform={platform} providerUrl={meta?.providerUrl} showAd={role === 'customer'} sections={landing && sections.map(sectionButton)} />
+      <Footer onNavigate={go} platform={platform} providerUrl={meta?.providerUrl} showAd={role === 'customer' && meta?.plan === 'basic'} sections={landing && sections.map(sectionButton)} />
       {!landing && !platform && role === 'customer' && (
         <AssistantChat
           open={assistantOpen}
@@ -606,7 +616,7 @@ function App() {
                 onDemo={loginDemo}
               />
             )}
-            {modal.type === 'signup' && <SignupForm apiCall={apiCall} price={meta.rentPrice} onClose={closeModal} />}
+            {modal.type === 'signup' && <SignupForm apiCall={apiCall} prices={meta.rentPrices} choice={modal.choice} onClose={closeModal} />}
             {modal.type === 'apply' && <ApplyModal {...shared} initialRole={modal.role} onClose={closeModal} />}
             {modal.type === 'service' && <ServiceDetail {...shared} id={modal.id} />}
             {modal.type === 'product' && (

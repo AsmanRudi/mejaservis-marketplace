@@ -1,8 +1,6 @@
 import { useState } from 'react';
-import {
-  ArrowRight, BarChart3, CalendarDays, Check, CircleCheck, ClipboardPlus, ListChecks, LockKeyhole, MessageSquare, Minus, Pointer, Plus,
-  ReceiptText, RotateCcw, ShieldCheck, ShoppingCart, X,
-} from 'lucide-react';
+import { ArrowRight, Check, Minus, Plus, RotateCcw, X } from 'lucide-react';
+import { BarChart3, CalendarDays, CircleCheck, ClipboardPlus, ListChecks, LockKeyhole, MessageSquare, Pointer, ReceiptText, ShieldCheck, ShoppingCart } from '../icons.jsx';
 import { date, money } from '../lib.js';
 
 const cases = {
@@ -96,7 +94,7 @@ export function Simulation({ action }) {
         onClick={() => open(id)}
       >
         <i>
-          <Icon size={28} />
+          <Icon size={40} />
         </i>
         <span>{label}</span>
       </button>

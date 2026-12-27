@@ -1,6 +1,7 @@
 import mongoose from 'mongoose';
 import { z } from 'zod';
 import { Expense, Part, PartUse, Payment, ServiceRequest } from '../models.js';
+import { fullPlan } from './rent.js';
 import { audit, isAdmin, setFields } from './shared.js';
 
 // Kas dihitung per tanggal WIB, sama seperti tagihan sewa.
@@ -93,8 +94,8 @@ export async function cashReport(month) {
 }
 
 export function registerFinanceRoutes(app, { requireAuth, allow }) {
-  const manager = [requireAuth, allow('admin', 'super_admin')];
-  const staff = [requireAuth, allow('technician_internal', 'technician_partner', 'admin', 'super_admin')];
+  const manager = [requireAuth, allow('admin', 'super_admin'), fullPlan];
+  const staff = [requireAuth, allow('technician_internal', 'technician_partner', 'admin', 'super_admin'), fullPlan];
 
   app.get('/api/admin/cash', ...manager, async (req, res) => {
     const month = z

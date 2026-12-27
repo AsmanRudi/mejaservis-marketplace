@@ -1,4 +1,5 @@
-import { Clock3, Mail, MapPin, MessageCircle } from 'lucide-react';
+import { MessageCircle } from 'lucide-react';
+import { Clock3, Mail, MapPin } from '../icons.jsx';
 import { useContext } from 'react';
 import { providerPhone, waLink } from '../lib.js';
 import { PageTitle, StoreContext } from '../ui.jsx';

@@ -1,15 +1,6 @@
 import { Component, createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
-import {
-  ArrowRight,
-  BatteryCharging,
-  Box,
-  ChevronRight,
-  Laptop,
-  Package,
-  Plug,
-  Smartphone,
-  X,
-} from 'lucide-react';
+import { ArrowRight, ChevronRight, X } from 'lucide-react';
+import { BatteryCharging, Box, Laptop, Package, Plug, Smartphone } from './icons.jsx';
 import { API, initials, money, date, methods, statuses, paymentLabels, reviewLabels, shortId } from './lib.js';
 
 export const StoreContext = createContext({});
@@ -306,7 +297,7 @@ export function OrderRow({ order: o, onClick }) {
   );
 }
 
-export function ProductPhoto({ product: p, size = 56 }) {
+export function ProductPhoto({ product: p, size = 88 }) {
   if (p.photoVersion)
     return (
       <span className="product-photo">
@@ -325,7 +316,7 @@ export function ProductPhoto({ product: p, size = 56 }) {
           : Package;
   return (
     <span className="product-photo">
-      <Icon size={size} strokeWidth={1.25} aria-hidden="true" />
+      <Icon size={size} />
     </span>
   );
 }

@@ -1,5 +1,6 @@
 import { useCallback, useContext, useEffect, useState } from 'react';
-import { ArrowRight, Check, MessageCircle, Plus, Printer, Send, ShieldCheck, Trash2 } from 'lucide-react';
+import { ArrowRight, Check, MessageCircle, Plus, Printer, Send, Trash2 } from 'lucide-react';
+import { ShieldCheck } from '../icons.jsx';
 import {
   attempt,
   compressPhoto,
@@ -552,7 +553,7 @@ export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
                 </div>
               )}
             </dl>
-            {works && ['approved', 'in_progress', 'quality_check', 'completed', 'delivered'].includes(s.status) && (
+            {works && store.plan !== 'basic' && ['approved', 'in_progress', 'quality_check', 'completed', 'delivered'].includes(s.status) && (
               <ServiceParts service={s} apiCall={apiCall} notify={notify} manager={admin} />
             )}
             {data.claims.map((c) => (

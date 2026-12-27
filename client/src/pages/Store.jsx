@@ -1,5 +1,6 @@
 import { useContext, useEffect, useState } from 'react';
-import { Box, Plus, Search, UserRound, Wallet, Wrench } from 'lucide-react';
+import { Plus, Search } from 'lucide-react';
+import { Box, UserRound, Wallet, Wrench } from '../icons.jsx';
 import { attempt, deviceTypes, displayEmail, money, roles } from '../lib.js';
 import { Empty, Field, List, PageTitle, Panel, Pill, Row, ServiceRow, Stats, StoreContext, ask, useLoad } from '../ui.jsx';
 import { PhotoField, categoriesFor } from './Services.jsx';
@@ -35,14 +36,16 @@ export function OwnerHome({ user, apiCall, services, orders, categories, onNavig
           <Plus size={20} /> Terima servis
         </button>
         <button className="btn btn-large" onClick={() => onNavigate('products')}>
-          <Box size={20} /> Barang jualan
+          <Box size={24} /> Barang jualan
         </button>
-        <button className="btn btn-large" onClick={() => onNavigate('cash')}>
-          <Wallet size={20} /> Kas
-        </button>
+        {store.plan !== 'basic' && (
+          <button className="btn btn-large" onClick={() => onNavigate('cash')}>
+            <Wallet size={24} /> Kas
+          </button>
+        )}
         {owner && (
           <button className="btn btn-large" onClick={() => onNavigate('staff')}>
-            <UserRound size={20} /> Karyawan
+            <UserRound size={24} /> Karyawan
           </button>
         )}
       </div>
@@ -246,6 +249,7 @@ const staffRoles = {
   admin: 'Admin toko: servis, barang, pembayaran, dan pengaturan',
 };
 export function StaffPage({ user, apiCall, notify, refresh }) {
+  const { plan } = useContext(StoreContext);
   const source = useLoad(apiCall, '/admin/users?staff=1');
   const reload = () => Promise.all([source.reload(), refresh()]);
   const owner = user.roles.includes('super_admin');
@@ -295,7 +299,7 @@ export function StaffPage({ user, apiCall, notify, refresh }) {
     <div className="page">
       <PageTitle
         title="Karyawan"
-        description="Orang yang dapat masuk dan bekerja di toko Anda."
+        description={`Orang yang dapat masuk dan bekerja di toko Anda.${plan === 'basic' ? ' Paket Dasar memuat 2 karyawan aktif selain pemilik.' : ''}`}
         action={
           owner && (
             <button className="btn btn-primary" onClick={add}>

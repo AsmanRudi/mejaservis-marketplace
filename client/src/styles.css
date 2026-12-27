@@ -95,7 +95,8 @@ img {
   max-width: 100%;
   display: block;
 }
-svg {
+svg,
+.icon {
   flex: none;
 }
 button,
@@ -667,7 +668,7 @@ output,
   display: flex;
   gap: 0.9rem;
 }
-.people svg {
+.people :is(svg, .icon) {
   color: var(--accent);
   margin-top: 0.2rem;
 }
@@ -915,7 +916,7 @@ div.note {
   background: var(--surface);
   text-align: center;
 }
-.empty svg {
+.empty :is(svg, .icon) {
   color: var(--accent);
 }
 .empty p {
@@ -1135,7 +1136,7 @@ input::file-selector-button {
   color: var(--accent);
   overflow: hidden;
 }
-.product-photo img {
+.product-photo img:not(.icon) {
   width: 100%;
   height: 100%;
   object-fit: cover;
@@ -1211,7 +1212,8 @@ input::file-selector-button {
   text-align: center;
   font-weight: 700;
 }
-p > svg {
+p > :is(svg, .icon) {
+  display: inline-block;
   vertical-align: -0.2em;
 }
 
