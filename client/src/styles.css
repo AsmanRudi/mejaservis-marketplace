@@ -497,6 +497,56 @@ output,
   line-height: 1.5;
   text-wrap: balance;
 }
+.hero h1 span {
+  display: block;
+  color: var(--gold);
+}
+.hero-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.6rem 1.75rem;
+  list-style: none;
+}
+.hero-facts li {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.hero-facts .icon {
+  flex: none;
+}
+.hero-facts a {
+  color: inherit;
+}
+.answers {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(280px, 100%), 1fr));
+  gap: 1.25rem;
+}
+.answers article {
+  display: grid;
+  gap: 0.75rem;
+  align-content: start;
+  padding: 1.75rem;
+  border-radius: 20px;
+  background: var(--surface);
+  transition:
+    box-shadow 0.25s,
+    transform 0.25s;
+}
+.answers article:hover {
+  box-shadow: 0 16px 30px -18px rgb(10 42 30 / 55%);
+  transform: translateY(-4px);
+}
+.answers p {
+  display: flex;
+  gap: 0.6rem;
+}
+.answers p svg {
+  flex: none;
+  margin-top: 0.25rem;
+  color: var(--accent);
+}
 .bench {
   display: block;
   width: 100%;

@@ -211,7 +211,7 @@ function App() {
     setModal({ type: 'signup' });
   }, [platform]);
   useEffect(() => {
-    document.title = store.storeName || 'MejaServis untuk toko servis HP dan laptop';
+    document.title = store.storeName ? `${store.storeName} | Servis HP dan laptop` : 'MejaServis untuk toko servis HP dan laptop';
   }, [store.storeName]);
   useEffect(() => {
     const letters = initials(store.storeName || '');

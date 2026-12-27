@@ -164,7 +164,7 @@ if (clientDist) {
   app.get(['/', '/index.html'], async (_req, res) => {
     // Database putus: kirim halaman bawaan agar pengunjung tetap melihat pesan gangguan.
     const html = await readFile(path.join(dist, 'index.html'), 'utf8');
-    const page = mongoose.connection.readyState === 1 ? storePage(html, await publicStore()) : html;
+    const page = mongoose.connection.readyState === 1 ? storePage(html, await publicStore(), [...allowedOrigins][0]) : html;
     res.set('Cache-Control', 'no-cache').type('html').send(page);
   });
   app.use(express.static(dist));

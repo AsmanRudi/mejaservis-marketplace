@@ -543,6 +543,12 @@ test('reset sandi: tautan sekali pakai dan sesi lama berakhir', { skip }, async 
 test('kebijakan toko terbaca tanpa masuk', { skip }, async () => {
   await call('/admin/settings', { as: 'admin', method: 'PATCH', body: { returnPolicy: 'Retur tujuh hari.' } });
   assert.equal((await call('/meta')).body.policies.returnPolicy, 'Retur tujuh hari.');
+  const intro = async (storeIntro) => {
+    await call('/admin/settings', { as: 'admin', method: 'PATCH', body: { storeIntro } });
+    return (await call('/meta')).body.store.storeIntro;
+  };
+  assert.equal(await intro('Servis cepat untuk mahasiswa.'), 'Servis cepat untuk mahasiswa.');
+  assert.match(await intro(''), /setujui biayanya/);
 });
 
 test('batas percobaan login dihitung per pengunjung, bukan bersama', { skip }, async () => {

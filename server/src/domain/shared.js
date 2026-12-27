@@ -128,14 +128,18 @@ export const storeFields = [
   'contactEmail',
   'contactAddress',
   'openHours',
+  'storeIntro',
   'bankName',
   'bankAccountNumber',
   'bankAccountHolder',
 ];
+// Kalimat pembuka halaman toko dan deskripsinya di Google selama pemilik belum menulis sendiri.
+const defaultIntro = 'Ceritakan kerusakannya, setujui biayanya, lalu pantau perbaikannya dari HP Anda.';
 export async function publicStore() {
   const value = (await Config.findOne({ key: 'platform' }).lean())?.value || {};
   return {
     ...Object.fromEntries(storeFields.map((key) => [key, value[key] || ''])),
+    storeIntro: value.storeIntro || defaultIntro,
     logoVersion: value.logoVersion || null,
   };
 }
