@@ -3,6 +3,7 @@ import { Plus, Search } from 'lucide-react';
 import { Box, UserRound, Wallet, Wrench } from '../icons.jsx';
 import { attempt, deviceTypes, displayEmail, money, roles } from '../lib.js';
 import { Empty, Field, List, PageTitle, Panel, Pill, Row, ServiceRow, Stats, StoreContext, ask, useLoad } from '../ui.jsx';
+import { ConditionFields, emptyCondition } from './Condition.jsx';
 import { PhotoField, categoriesFor } from './Services.jsx';
 
 // Halaman pertama pemilik dan admin toko.
@@ -87,6 +88,8 @@ export function OwnerHome({ user, apiCall, services, orders, categories, onNavig
 
 export function IntakePage({ user, role, apiCall, notify, refresh, categories, technicians, onNavigate, onService }) {
   const manager = !role.startsWith('technician');
+  const { plan } = useContext(StoreContext);
+  const [condition, setCondition] = useState(emptyCondition);
   const [form, setForm] = useState({
     customerName: '',
     customerPhone: '',
@@ -118,6 +121,7 @@ export function IntakePage({ user, role, apiCall, notify, refresh, categories, t
           device: { type, brand, model },
           category: category.name,
           media,
+          condition,
           ...(technicianId ? { technicianId } : {}),
         },
       });
@@ -169,7 +173,8 @@ export function IntakePage({ user, role, apiCall, notify, refresh, categories, t
               },
             })}
         </div>
-        <PhotoField media={media} setMedia={setMedia} setError={setError} />
+        <ConditionFields value={condition} onChange={setCondition} />
+        {plan !== 'basic' && <PhotoField media={media} setMedia={setMedia} setError={setError} />}
         {error && (
           <p className="error" role="alert">
             {error}
@@ -276,6 +281,22 @@ export function StaffPage({ user, apiCall, notify, refresh }) {
         `${values.name} sudah dapat masuk.`
       );
   }
+  async function setCommission(u) {
+    const values = await ask({
+      title: `Komisi ${u.name}`,
+      text: 'Persen dari biaya servis setelah dikurangi modal suku cadang. Berlaku untuk servis yang dibayar mulai sekarang.',
+      fields: [{ name: 'percent', label: 'Komisi (%)', type: 'number', min: 0, max: 100, step: 'any', value: u.commissionPercent || 0, required: true }],
+    });
+    if (values)
+      await attempt(
+        notify,
+        async () => {
+          await apiCall(`/admin/users/${u._id}/commission`, { method: 'PATCH', body: { percent: Number(values.percent) } });
+          await reload();
+        },
+        'Komisi disimpan.'
+      );
+  }
   async function setStatus(u) {
     const active = u.status === 'suspended';
     const values = await ask({
@@ -315,11 +336,16 @@ export function StaffPage({ user, apiCall, notify, refresh }) {
             icon={UserRound}
             title={u._id === user.id ? `${u.name} (Anda)` : u.name}
             text={u.roles.filter((r) => r !== 'customer').map((r) => roles[r]).join(', ')}
-            note={[displayEmail(u.email), u.phone].filter(Boolean).join(', ')}
+            note={[displayEmail(u.email), u.phone, plan !== 'basic' && u.commissionPercent > 0 && `komisi ${u.commissionPercent.toLocaleString('id-ID')}%`].filter(Boolean).join(', ')}
           >
             {u.status === 'suspended' && <Pill status="suspended">Dinonaktifkan</Pill>}
             {owner && !u.roles.includes('super_admin') && (
               <>
+                {plan !== 'basic' && (
+                  <button className="link" onClick={() => setCommission(u)}>
+                    Atur komisi
+                  </button>
+                )}
                 <button className="link" onClick={() => askNewPassword(apiCall, notify, u)}>
                   Atur kata sandi
                 </button>

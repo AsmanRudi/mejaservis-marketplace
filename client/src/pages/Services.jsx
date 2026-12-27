@@ -1,12 +1,15 @@
 import { useCallback, useContext, useEffect, useState } from 'react';
-import { ArrowRight, Check, MessageCircle, Plus, Printer, Send, Trash2 } from 'lucide-react';
+import { ArrowRight, MessageCircle, Plus, Printer, Send, Trash2 } from 'lucide-react';
 import { ShieldCheck } from '../icons.jsx';
 import {
   attempt,
   compressPhoto,
+  conditionText,
+  customerMessage,
   date,
   dateTime,
   deviceTypes,
+  heldDeposit,
   methods,
   money,
   paymentMethods,
@@ -14,9 +17,11 @@ import {
   statuses,
   waLink,
 } from '../lib.js';
-import { Empty, Field, List, Loading, PageTitle, Panel, Pill, ServiceRow, StoreContext, ask, deviceName, isAdminRole, useLoad } from '../ui.jsx';
+import { Empty, Field, List, Loading, Modal, PageTitle, Panel, Pill, ServiceRow, StoreContext, ask, deviceName, isAdminRole, useLoad } from '../ui.jsx';
 import { Receipt } from './Receipt.jsx';
 import { ServiceParts } from './Finance.jsx';
+import { ConditionForm } from './Condition.jsx';
+import { Timeline } from './Status.jsx';
 
 const methodHelp = {
   walk_in: 'Bawa perangkat ke toko',
@@ -242,7 +247,6 @@ export function ServicesPage({ user, prefill, categories, technicians, requests,
   );
 }
 
-const flow = ['requested', 'confirmed', 'diagnosing', 'awaiting_approval', 'approved', 'in_progress', 'quality_check', 'completed', 'delivered'];
 const nextStep = {
   confirmed: ['diagnosing', 'Mulai diagnosis'],
   approved: ['in_progress', 'Mulai perbaikan'],
@@ -275,6 +279,10 @@ export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
   const [tab, setTab] = useState('overview');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  // Pesan untuk pelanggan ditawarkan setiap kali tahap servis berubah.
+  const [tell, setTell] = useState(null);
+  const [checking, setChecking] = useState(false);
+  const [paper, setPaper] = useState(localStorage.getItem('kertas-nota') || '80');
   const load = useCallback(async () => {
     try {
       setData(await apiCall(`/services/${id}`));
@@ -302,6 +310,16 @@ export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
   const needsPayment = works && !s.payment && approved?.total > 0 && ['in_progress', 'quality_check', 'completed'].includes(s.status);
   const next = works && nextStep[s.status];
   const blockedByPayment = s.status === 'completed' && needsPayment;
+  const deposit = heldDeposit(s);
+  const due = (approved?.total || 0) - deposit;
+  const full = store.plan !== 'basic';
+  const link = `${window.location.origin}/#status/${data.statusKey}`;
+  const text =
+    works && s.customer?.phone
+      ? customerMessage({ service: s, device: deviceName(s), storeName: store.storeName, quote: pending, due: s.payment ? 0 : due, warranty: data.warranty, link })
+      : '';
+  const sendLink = waLink(s.customer?.phone || '', text);
+  const offerText = text && (tell ?? data.activity.length === 1);
 
   async function act(path, options, success) {
     setBusy(true);
@@ -315,6 +333,7 @@ export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
       success
     );
     setBusy(false);
+    if (ok && /^\/(status|assign|quotes)/.test(path)) setTell(true);
     return ok;
   }
   const move = (status, note, success = 'Status servis diperbarui.') =>
@@ -337,18 +356,56 @@ export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
       act(`/quotes/${quote._id}/decision`, { method: 'POST', body: { decision: 'reject' } }, 'Penawaran ditolak.');
   }
   async function recordPayment() {
+    if (due < 0) return notify('Uang muka lebih besar dari biaya servis. Kembalikan uang mukanya, lalu catat pembayaran penuh.');
     const values = await ask({
       title: 'Catat pembayaran servis',
-      text: `Total penawaran yang disetujui ${money(approved.total)}.`,
+      text: deposit
+        ? `Biaya ${money(approved.total)} dikurangi uang muka ${money(deposit)}.`
+        : `Total penawaran yang disetujui ${money(approved.total)}.`,
       fields: [
         { name: 'method', label: 'Dibayar lewat', value: 'cash', options: { cash: 'Tunai', transfer: 'Transfer', qris: 'QRIS' } },
-        { name: 'amount', label: 'Jumlah diterima (Rp)', type: 'number', min: 0, max: 1000000000, value: approved.total, required: true },
+        { name: 'amount', label: 'Jumlah diterima (Rp)', type: 'number', min: 0, max: 1000000000, value: due, required: true },
         { name: 'note', label: 'Catatan, wajib bila jumlahnya berbeda', maxLength: 300 },
       ],
       confirm: 'Catat pembayaran',
     });
     if (values)
       act('/payment', { method: 'POST', body: { ...values, amount: Number(values.amount) } }, 'Pembayaran dicatat.');
+  }
+  async function takeDeposit() {
+    const values = await ask({
+      title: 'Terima uang muka',
+      text: 'Langsung masuk ke Kas dan mengurangi sisa tagihan pelanggan.',
+      fields: [
+        { name: 'amount', label: 'Jumlah (Rp)', type: 'number', min: 1, max: 1000000000, required: true },
+        { name: 'method', label: 'Dibayar lewat', value: 'cash', options: { cash: 'Tunai', transfer: 'Transfer', qris: 'QRIS' } },
+      ],
+      confirm: 'Catat uang muka',
+    });
+    if (values) act('/deposits', { method: 'POST', body: { ...values, amount: Number(values.amount) } }, 'Uang muka dicatat.');
+  }
+  async function returnDeposit() {
+    const values = await ask({
+      title: `Kembalikan uang muka ${money(deposit)}?`,
+      text: 'Tercatat sebagai uang keluar di Kas.',
+      fields: [{ name: 'method', label: 'Dikembalikan dari', value: 'cash', options: { cash: 'Uang tunai', transfer: 'Rekening' } }],
+      confirm: 'Kembalikan uang muka',
+      danger: true,
+    });
+    if (values) act('/deposits/refund', { method: 'POST', body: values }, 'Uang muka dikembalikan.');
+  }
+  async function print() {
+    const values = await ask({
+      title: 'Cetak nota',
+      text: 'Pilih ukuran kertas di printer Anda. Pilihan ini diingat di perangkat ini.',
+      fields: [{ name: 'paper', label: 'Kertas', value: paper, options: { 58: 'Thermal 58 mm', 80: 'Thermal 80 mm', a4: 'Kertas biasa (A4)' } }],
+      confirm: 'Cetak',
+    });
+    if (!values) return;
+    localStorage.setItem('kertas-nota', values.paper);
+    setPaper(values.paper);
+    // Memberi waktu nota digambar ulang sesuai kertasnya.
+    setTimeout(() => window.print(), 100);
   }
   async function decideClaim(claim, decision) {
     const title = decision === 'approved' ? 'Setujui klaim' : 'Tolak klaim';
@@ -402,7 +459,7 @@ export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
   );
   return (
     <div className="stack">
-      {works && <Receipt service={s} quote={approved} warranty={data.warranty} />}
+      {works && <Receipt service={s} quote={approved} warranty={data.warranty} condition={data.condition} link={link} paper={paper} />}
       <div>
         <h2>{deviceName(s)}</h2>
         <p>
@@ -415,6 +472,20 @@ export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
           <h3>Biaya {money(pending.total)} menunggu jawaban {customer ? 'Anda' : 'pelanggan'}</h3>
           <p>{pending.diagnosis}</p>
           {quoteDecision(pending)}
+        </div>
+      )}
+      {offerText && (
+        <div className="note">
+          <h3>Kabari pelanggan</h3>
+          <p className="message-preview">{text}</p>
+          <div className="actions">
+            <a className="btn btn-primary" target="_blank" rel="noreferrer" href={sendLink} onClick={() => setTell(false)}>
+              <MessageCircle size={18} /> Buka WhatsApp
+            </a>
+            <button className="btn" onClick={() => setTell(false)}>
+              Nanti saja
+            </button>
+          </div>
         </div>
       )}
       <div className="actions">
@@ -463,25 +534,51 @@ export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
             Laporkan masalah
           </button>
         )}
-        {works && s.customer?.phone && (
-          <a
-            className="btn"
-            target="_blank"
-            rel="noreferrer"
-            href={waLink(
-              s.customer.phone,
-              `Halo ${s.customer.name}, servis ${deviceName(s)} (tiket ${shortId(s._id)})${store.storeName ? ` di ${store.storeName}` : ''}: ${statuses[s.status].toLowerCase()}.${pending ? ` Biayanya ${money(pending.total)}. Apakah Anda setuju?` : ''}`
-            )}
-          >
+        {works && full && !s.payment && !['delivered', 'cancelled', 'disputed'].includes(s.status) && (
+          <button className="btn" disabled={busy} onClick={takeDeposit}>
+            Terima uang muka
+          </button>
+        )}
+        {works && deposit > 0 && !s.payment && (
+          <button className="btn" disabled={busy} onClick={returnDeposit}>
+            Kembalikan uang muka
+          </button>
+        )}
+        {works && !data.condition && !['delivered', 'cancelled'].includes(s.status) && (
+          <button className="btn" onClick={() => setChecking(true)}>
+            Catat kondisi perangkat
+          </button>
+        )}
+        {text && !offerText && (
+          <a className="btn" target="_blank" rel="noreferrer" href={sendLink}>
             Kabari lewat WhatsApp
           </a>
         )}
         {works && (
-          <button className="btn" onClick={() => window.print()}>
+          <button className="btn" onClick={print}>
             <Printer size={18} /> Cetak nota
           </button>
         )}
+        {works && (
+          <button className="btn" onClick={() => attempt(notify, () => navigator.clipboard.writeText(link), 'Tautan status disalin.')}>
+            Salin tautan status
+          </button>
+        )}
       </div>
+      {checking && (
+        <Modal label="Kondisi perangkat" onClose={() => setChecking(false)}>
+          <ConditionForm
+            apiCall={apiCall}
+            id={id}
+            photos={full}
+            onDone={() => {
+              setChecking(false);
+              load();
+              notify('Kondisi perangkat dicatat.');
+            }}
+          />
+        </Modal>
+      )}
       <div className="tabs" role="tablist">
         {tabs.map(([key, label]) => (
           <button key={key} role="tab" aria-selected={tab === key} onClick={() => setTab(key)}>
@@ -509,6 +606,15 @@ export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
                   <dd>{s.accessories}</dd>
                 </div>
               )}
+              {data.condition && (
+                <div>
+                  <dt>Kondisi awal</dt>
+                  <dd>
+                    {conditionText(data.condition)}. {data.condition.signed ? 'Ditandatangani' : 'Dicatat'} {dateTime(data.condition.at)}.
+                    {data.condition.signature && <img className="signature-image" src={data.condition.signature} alt="Tanda tangan pelanggan" />}
+                  </dd>
+                </div>
+              )}
               <div>
                 <dt>Teknisi</dt>
                 <dd>{s.technician?.name || 'Belum ditentukan'}</dd>
@@ -529,6 +635,15 @@ export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
                 <dt>Biaya</dt>
                 <dd>{approved ? `${money(approved.total)}, disetujui` : pending ? `${money(pending.total)}, menunggu persetujuan` : 'Belum ada penawaran'}</dd>
               </div>
+              {deposit > 0 && (
+                <div>
+                  <dt>Uang muka</dt>
+                  <dd>
+                    {money(deposit)}
+                    {approved && !s.payment && due >= 0 && `, sisa ${money(due)}`}
+                  </dd>
+                </div>
+              )}
               {s.payment && (
                 <div>
                   <dt>Pembayaran</dt>
@@ -553,7 +668,7 @@ export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
                 </div>
               )}
             </dl>
-            {works && store.plan !== 'basic' && ['approved', 'in_progress', 'quality_check', 'completed', 'delivered'].includes(s.status) && (
+            {works && full && ['approved', 'in_progress', 'quality_check', 'completed', 'delivered'].includes(s.status) && (
               <ServiceParts service={s} apiCall={apiCall} notify={notify} manager={admin} />
             )}
             {data.claims.map((c) => (
@@ -589,19 +704,7 @@ export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
               </div>
             )}
           </div>
-          <ol className="timeline">
-            {flow.map((step) => {
-              const at = data.activity.findLast((a) => a.event === step)?.at;
-              const done = flow.indexOf(step) < flow.indexOf(s.status);
-              return (
-                <li key={step} className={done ? 'done' : ''} aria-current={step === s.status ? 'step' : undefined}>
-                  <span>{done && <Check size={15} />}</span>
-                  <b>{statuses[step]}</b>
-                  {at && (done || step === s.status) && <small>{dateTime(at)}</small>}
-                </li>
-              );
-            })}
-          </ol>
+          <Timeline status={s.status} times={Object.fromEntries(data.activity.map((a) => [a.event, a.at]))} />
         </div>
       )}
       {tab === 'quotes' && (
@@ -662,7 +765,7 @@ export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
         <ul className="history">
           {data.activity.toReversed().map((a, i) => (
             <li key={i}>
-              <b>{a.event === 'payment' ? 'Pembayaran' : statuses[a.event] || a.event}</b>
+              <b>{a.event === 'payment' ? 'Pembayaran' : a.event === 'deposit' ? 'Uang muka' : statuses[a.event] || a.event}</b>
               <span>{a.note}</span>
               <small>{dateTime(a.at)}</small>
             </li>

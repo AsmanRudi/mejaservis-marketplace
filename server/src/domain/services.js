@@ -14,6 +14,8 @@ const {
   Message,
   Dispute,
   Config,
+  Handover,
+  Commission,
 } = db;
 import {
   serviceRows,
@@ -37,6 +39,8 @@ import {
   canAssignTechnician,
 } from './shared.js';
 import { photoUrl, savePhoto } from '../storage.js';
+import { shopPlan } from './rent.js';
+import { conditionInput, conditionPhotos, heldDeposit, photosAllowed, photosDenied, statusKey, storeSignature } from './handover.js';
 const closedStatuses = ['delivered', 'cancelled'];
 async function createTickets(actorId, requests, shared, note = 'Permintaan servis dibuat.') {
   const made = [];
@@ -324,13 +328,12 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
           complaint: z.string().trim().min(5).max(1500),
           accessories: z.string().trim().max(200).default(''),
           technicianId: z.string().regex(/^[a-f0-9]{24}$/i).optional(),
-          media: z
-            .array(z.string().max(280000).refine(isValidServiceImage, 'Foto tidak valid'))
-            .max(3)
-            .default([]),
+          media: conditionPhotos,
+          condition: conditionInput.optional(),
         })
         .strict()
         .parse(req.body);
+      if (!photosAllowed(b.media)) return res.status(402).json(photosDenied);
       const technicianId = isAdmin(req.user) ? b.technicianId || null : req.user.id;
       if (
         technicianId &&
@@ -350,6 +353,7 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
           passwordHash: 'tanpa-login',
           walkIn: true,
         }));
+      const condition = b.condition && (await storeSignature(b.condition));
       const [row] = await createTickets(
         req.user.id,
         [{ device: b.device, category: b.category, complaint: b.complaint }],
@@ -365,6 +369,7 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
         },
         'Perangkat diterima di toko.'
       );
+      if (condition) await Handover.create({ requestId: row.id, by: req.user.id, ...condition });
       res.status(201).json(row);
     }
   );
@@ -387,6 +392,8 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
       ServiceReview.findOne({ requestId: row.id }),
     ]);
     const staff = isAdmin(req.user) || String(row.technicianId) === req.user.id;
+    // Pelanggan melihat catatan kondisi, tetapi tanda tangannya hanya untuk petugas toko.
+    const handover = await Handover.findOne({ requestId: row.id }).lean();
     const [request] = await serviceRows([row], staff ? 'name email phone walkIn' : undefined);
     res.json({
       request: { ...request, media: (request.media || []).map(photoUrl) },
@@ -396,6 +403,15 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
       messages,
       claims,
       review,
+      condition: handover && {
+        faults: handover.faults,
+        untested: handover.untested,
+        note: handover.note,
+        at: handover.createdAt,
+        signed: Boolean(handover.signature),
+        ...(staff && { signature: photoUrl(handover.signature) }),
+      },
+      ...(staff && { statusKey: statusKey(row.id) }),
       warranty: await Warranty.findOne({ requestId: row.id }),
     });
   });
@@ -624,11 +640,28 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
         .strict()
         .parse(req.body);
       const quote = await ServiceQuote.findById(row.approvedQuoteId);
-      if (b.amount !== quote?.total && b.note.length < 5)
+      const deposit = heldDeposit(row);
+      const due = (quote?.total || 0) - deposit;
+      if (due < 0)
+        return res
+          .status(409)
+          .json({ error: 'Uang muka lebih besar dari biaya servis. Kembalikan uang mukanya, lalu catat pembayaran penuh.' });
+      if (b.amount !== due && b.note.length < 5)
         return res
           .status(400)
-          .json({ error: 'Jumlah berbeda dari penawaran. Tuliskan alasannya pada catatan.' });
-      setFields(row, { payment: { ...b, receivedBy: req.user.id, at: new Date() } });
+          .json({ error: 'Jumlah berbeda dari sisa tagihan. Tuliskan alasannya pada catatan.' });
+      // Persen komisi dibekukan saat servis dibayar, jadi perubahan persen tidak mengubah laporan lama.
+      const technician =
+        row.technicianId && shopPlan() === 'full'
+          ? await Account.findById(row.technicianId).select('commissionPercent').lean()
+          : null;
+      if (technician?.commissionPercent)
+        await Commission.updateOne(
+          { requestId: row.id },
+          { $set: { technicianId: String(row.technicianId), percent: technician.commissionPercent } },
+          { upsert: true }
+        );
+      setFields(row, { payment: { ...b, deposit, receivedBy: req.user.id, at: new Date() } });
       logActivity(row, req.user.id, 'payment', `Pembayaran Rp${b.amount.toLocaleString('id-ID')} dicatat.`);
       await row.save();
       await notify(row.customerId, 'service.paid', 'Pembayaran servis Anda sudah dicatat.');

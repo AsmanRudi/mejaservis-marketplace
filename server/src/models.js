@@ -26,6 +26,8 @@ const userSchema = new Schema(
     tokenVersion: { type: Number, default: 0 },
     // Pelanggan yang dicatat toko saat datang langsung. Akun ini tidak dapat dipakai masuk.
     walkIn: { type: Boolean, default: false },
+    // Bagian teknisi dari biaya servis setelah dikurangi modal suku cadang.
+    commissionPercent: { type: Number, min: 0, max: 100, default: 0 },
   },
   { timestamps: true }
 );
@@ -42,7 +44,9 @@ export const ServiceRequest = modelOf(
   { technicianId: 1, status: 1 },
   { businessId: 1, createdAt: -1 },
   { status: 1 },
-  { 'payment.at': 1 }
+  { 'payment.at': 1 },
+  { 'deposits.at': 1 },
+  { 'deposits.refundedAt': 1 }
 );
 export const DiagnosisReport = modelOf('DiagnosisReport', { requestId: 1 });
 export const ServiceQuote = modelOf('ServiceQuote', { requestId: 1, revision: -1 });
@@ -142,6 +146,9 @@ export const ReturnRequest =
 
 export const Part = modelOf('Part', { name: 1 });
 export const PartUse = modelOf('PartUse', { requestId: 1 });
+// Kondisi perangkat dan tanda tangan pelanggan saat diterima toko.
+export const Handover = modelOf('Handover', [{ requestId: 1 }, { unique: true }]);
+export const Commission = modelOf('Commission', [{ requestId: 1 }, { unique: true }]);
 export const Expense = modelOf('Expense', { date: -1 });
 export const Config = modelOf('Config');
 // Hanya terisi di situs MejaServis: toko penyewa dan tagihan sewanya.

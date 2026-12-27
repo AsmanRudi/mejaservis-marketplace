@@ -932,6 +932,41 @@ button.row:hover {
   border-radius: var(--radius);
   background: var(--tint);
 }
+/* Kondisi perangkat dan tanda tangan */
+.condition {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 0 1.25rem;
+  min-width: 0;
+  border: 0;
+}
+.condition legend {
+  font-weight: 600;
+}
+.condition > p,
+.condition > p + .check {
+  grid-column: 1 / -1;
+}
+.signature {
+  display: block;
+  width: 100%;
+  height: 170px;
+  border: 1.5px dashed var(--control);
+  border-radius: 14px;
+  background: #fff;
+  touch-action: none;
+  cursor: crosshair;
+}
+.signature-image {
+  display: block;
+  max-width: 220px;
+  max-height: 90px;
+  margin-top: 0.5rem;
+}
+.message-preview {
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
 p.note {
   margin-bottom: 1.75rem;
 }
@@ -1762,11 +1797,37 @@ p > :is(svg, .icon) {
   body > *:not(.receipt) {
     display: none !important;
   }
+  /* Lebar cetak printer thermal lebih sempit daripada kertasnya: 48 mm dan 72 mm. */
   .receipt {
     display: block;
-    max-width: 80mm;
-    font: 11pt/1.4 Inter, sans-serif;
+    width: 72mm;
+    font: 10pt/1.35 Inter, sans-serif;
     color: #000;
+  }
+  .paper-58 {
+    width: 48mm;
+    font-size: 8.5pt;
+  }
+  .paper-a4 {
+    width: 110mm;
+    margin: 12mm;
+    font-size: 11pt;
+  }
+  @page {
+    margin: 2mm;
+  }
+  .receipt-qr {
+    display: block;
+    width: 32mm;
+    height: 32mm;
+    margin: 0 auto;
+  }
+  .receipt .receipt-center {
+    text-align: center;
+  }
+  .receipt dd,
+  .receipt p {
+    overflow-wrap: anywhere;
   }
   .receipt img {
     display: block;
@@ -1775,7 +1836,7 @@ p > :is(svg, .icon) {
     margin-bottom: 2mm;
   }
   .receipt h1 {
-    font-size: 15pt;
+    font-size: 1.4em;
   }
   .receipt p,
   .receipt dl {

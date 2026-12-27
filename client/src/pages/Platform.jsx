@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { Plus } from 'lucide-react';
 import { ReceiptText, Store } from '../icons.jsx';
-import { attempt, date, dateTime, money, planNames, planPrice, planText, providerPhone, shortId, waLink } from '../lib.js';
+import { attempt, billings, date, dateTime, money, planNames, planPrice, planText, providerPhone, shortId, waLink } from '../lib.js';
 import { Empty, Field, Loading, Modal, PageTitle, Panel, Pill, Row, Stats, ask, useLoad } from '../ui.jsx';
 
 const invoicePill = (i) =>
@@ -24,7 +24,7 @@ const planFields = (prices, { plan = 'full', billing = 'month' } = {}) => [
     value: plan,
     options: Object.fromEntries(Object.entries(planNames).map(([id, name]) => [id, `${name}, ${money(prices[id])} per bulan`])),
   },
-  { name: 'billing', label: 'Pembayaran', value: billing, options: { month: 'Setiap bulan', year: 'Setahun, seharga 10 bulan' } },
+  { name: 'billing', label: 'Pembayaran', value: billing, options: { month: 'Setiap bulan', half: '6 bulan, bayar 5 bulan', year: '1 tahun, bayar 10 bulan' } },
 ];
 const inTrial = (t) => new Date(t.trialEndsAt || 0) > new Date();
 const isOpen = (i) => ['unpaid', 'reported'].includes(i.status);
@@ -64,7 +64,7 @@ export function TenantForm({ apiCall, path, method = 'POST', tenant = {}, prices
             <div key={name}>{field(name, props)}</div>
           ))}
           <p className="note">
-            Biaya sewa <b>{money(planPrice(prices, form.plan, form.billing))}</b> per {form.billing === 'year' ? 'tahun' : 'bulan'}. 1 hari pertama gratis.
+            Biaya sewa <b>{money(planPrice(prices, form.plan, form.billing))}</b> per {billings[form.billing].per}. 1 hari pertama gratis.
           </p>
         </>
       )}
@@ -398,7 +398,7 @@ function RentSettings({ settings, apiCall, notify, onSaved }) {
     >
       <div className="form-row">
         {field('priceBasic', { label: 'Paket Dasar per bulan (Rp)', type: 'number', min: 1000, max: 100000000, required: true, hint: 'Berlaku untuk tagihan berikutnya dan halaman depan.' })}
-        {field('priceFull', { label: 'Paket Lengkap per bulan (Rp)', type: 'number', min: 1000, max: 100000000, required: true, hint: 'Harga setahun dihitung sendiri, yaitu 10 kali harga bulanan.' })}
+        {field('priceFull', { label: 'Paket Lengkap per bulan (Rp)', type: 'number', min: 1000, max: 100000000, required: true, hint: 'Harga 6 bulan dan setahun dihitung sendiri, yaitu 5 dan 10 kali harga bulanan.' })}
       </div>
       <div className="form-row">
         {field('invoiceDays', { label: 'Tagihan terbit berapa hari sebelumnya', type: 'number', min: 1, max: 28, required: true, hint: 'Dihitung dari awal masa sewa berikutnya.' })}
@@ -454,11 +454,11 @@ export function RentPage({ apiCall, notify }) {
                 {inTrial(data)
                   ? `Semua fitur terbuka gratis sampai ${dateTime(data.trialEndsAt)}. Setelah itu tagihan pertama terbit.`
                   : data.plan === 'basic'
-                    ? 'Paket Lengkap menambah Suku cadang, Kas, untung tiap servis, karyawan tanpa batas, dan menghapus iklan MejaServis.'
+                    ? 'Paket Lengkap menambah suku cadang, kas, uang muka, komisi teknisi, foto kondisi, unduh Excel, karyawan tanpa batas, dan menghapus iklan MejaServis.'
                     : 'Semua fitur terbuka.'}
               </p>
               <p>
-                <b>{money(planPrice(data.prices, data.plan, data.billing))}</b> per {data.billing === 'year' ? 'tahun' : 'bulan'}
+                <b>{money(planPrice(data.prices, data.plan, data.billing))}</b> per {billings[data.billing].per}
               </p>
               <a className="btn" href={waLink(providerPhone, 'Halo, saya ingin mengganti paket sewa MejaServis untuk toko saya.')} target="_blank" rel="noreferrer">
                 Ganti paket lewat WhatsApp

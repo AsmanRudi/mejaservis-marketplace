@@ -81,14 +81,58 @@ export const date = (value) =>
   new Date(value).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' });
 export const dateTime = (value) =>
   new Date(value).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' });
-// Nomor MejaServis untuk calon penyewa, bukan nomor toko.
-// Paket sewa. Setahun dibayar seharga sepuluh bulan, sama dengan hitungan server.
+// Paket sewa. Lama dan jumlah bulan yang dibayar sama dengan hitungan server.
 export const planNames = { basic: 'Dasar', full: 'Lengkap' };
-export const planPrice = (prices, plan, billing) => prices[plan] * (billing === 'year' ? 10 : 1);
-export const planText = ({ plan, billing }) => `Paket ${planNames[plan]}, dibayar per ${billing === 'year' ? 'tahun' : 'bulan'}`;
+export const billings = {
+  month: { months: 1, paid: 1, label: '1 bulan', per: 'bulan' },
+  half: { months: 6, paid: 5, label: '6 bulan', per: '6 bulan' },
+  year: { months: 12, paid: 10, label: '1 tahun', per: 'tahun' },
+};
+export const planPrice = (prices, plan, billing) => prices[plan] * billings[billing].paid;
+export const planText = ({ plan, billing }) => `Paket ${planNames[plan]}, dibayar per ${billings[billing].per}`;
+// Nomor MejaServis untuk calon penyewa, bukan nomor toko.
 export const providerPhone = '082388587200';
 export const waLink = (phone, text = '') =>
   `https://wa.me/${phone.replace(/\D/g, '').replace(/^0/, '62')}${text ? `?text=${encodeURIComponent(text)}` : ''}`;
+
+export const serviceFlow = ['requested', 'confirmed', 'diagnosing', 'awaiting_approval', 'approved', 'in_progress', 'quality_check', 'completed', 'delivered'];
+export const deviceParts = {
+  screen: 'Layar',
+  touch: 'Sentuhan',
+  body: 'Bodi',
+  camera: 'Kamera',
+  sound: 'Suara dan mikrofon',
+  charging: 'Pengisian daya',
+  buttons: 'Tombol',
+  signal: 'Sinyal dan Wi-Fi',
+  biometric: 'Sidik jari atau wajah',
+};
+export const conditionText = ({ faults, untested, note }) =>
+  [
+    untested ? 'Perangkat mati, belum bisa diperiksa' : faults.length ? `Bermasalah: ${faults.map((f) => deviceParts[f].toLowerCase()).join(', ')}` : 'Tidak ada bagian yang ditandai bermasalah',
+    note,
+  ]
+    .filter(Boolean)
+    .join('. ');
+export const heldDeposit = (service) => (service.deposits || []).reduce((sum, d) => sum + (d.refundedAt ? 0 : d.amount), 0);
+// Pesan untuk pelanggan sesuai tahap servis. Petugas yang menekan kirim di WhatsApp.
+export function customerMessage({ service: s, device, storeName, quote, due, warranty, link }) {
+  const step = {
+    requested: `${device} sudah kami terima dengan nomor tiket ${shortId(s._id)}.`,
+    confirmed: `${s.walkIn ? `${device} sudah kami terima` : `servis ${device} sudah kami konfirmasi`} dengan nomor tiket ${shortId(s._id)}.`,
+    diagnosing: `${device} sedang kami periksa. Biayanya kami kabari dulu sebelum dikerjakan.`,
+    awaiting_approval: `${device} sudah kami periksa. ${quote ? `Hasilnya: ${quote.diagnosis.replace(/\.$/, '')}. Biayanya ${money(quote.total)}. ` : ''}Apakah Anda setuju?`,
+    approved: `terima kasih, biaya servis ${device} sudah disetujui. Segera kami kerjakan.`,
+    in_progress: `${device} sedang kami perbaiki.`,
+    quality_check: `${device} sudah diperbaiki dan sedang kami uji.`,
+    completed: `${device} sudah selesai dan bisa diambil.${due > 0 ? ` Sisa pembayaran ${money(due)}.` : ''}`,
+    delivered: `terima kasih sudah servis ${device} di tempat kami.${warranty ? ` Garansinya berlaku sampai ${date(warranty.expiresAt)}.` : ''}`,
+    cancelled: `servis ${device} dengan tiket ${shortId(s._id)} dibatalkan.`,
+    disputed: `laporan Anda soal servis ${device} sedang kami tinjau.`,
+  }[s.status];
+  const closed = ['cancelled', 'disputed'].includes(s.status);
+  return `Halo ${s.customer.name}, ${step}${closed ? '' : `\n\nCek status servis: ${link}`}${storeName ? `\n\n${storeName}` : ''}`;
+}
 
 // Menjalankan aksi, menampilkan hasil atau kesalahannya, dan mengembalikan true bila berhasil.
 export async function attempt(notify, action, success) {
@@ -205,13 +249,14 @@ const pages = [
   'parts',
   'rent',
   'warranty',
+  'status',
   'privacy',
   'terms',
   'contact',
 ];
 
 export function pageFromHash() {
-  const page = window.location.hash.slice(1);
+  const page = window.location.hash.slice(1).split('/')[0];
   return pages.includes(page) ? page : 'home';
 }
 

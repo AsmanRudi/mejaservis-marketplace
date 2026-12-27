@@ -23,8 +23,12 @@ export function nextMonth(day, anchor, months = 1) {
 }
 
 const planNames = { basic: 'Dasar', full: 'Lengkap' };
-// Bayar setahun seharga sepuluh bulan.
-const billings = { month: { months: 1, paid: 1, label: 'bulanan' }, year: { months: 12, paid: 10, label: 'tahunan' } };
+// Bayar 6 bulan seharga 5 bulan, atau setahun seharga 10 bulan.
+const billings = {
+  month: { months: 1, paid: 1, label: 'bulanan' },
+  half: { months: 6, paid: 5, label: '6 bulanan' },
+  year: { months: 12, paid: 10, label: 'tahunan' },
+};
 const TRIAL_MS = 24 * 3600e3;
 const BASIC_STAFF = 2;
 const defaults = { priceBasic: 199000, priceFull: 249000, invoiceDays: 7, bankName: '', bankAccountNumber: '', bankAccountHolder: '' };
@@ -162,7 +166,7 @@ const tenantInput = z
     note: text(500).optional(),
   })
   .strict();
-const planInput = z.object({ plan: z.enum(['basic', 'full']), billing: z.enum(['month', 'year']) }).strict();
+const planInput = z.object({ plan: z.enum(['basic', 'full']), billing: z.enum(Object.keys(billings)) }).strict();
 const signupInput = tenantInput.extend({
   plan: planInput.shape.plan.default('full'),
   billing: planInput.shape.billing.default('month'),

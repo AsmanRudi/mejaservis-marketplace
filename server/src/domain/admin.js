@@ -290,8 +290,8 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
         ]),
         Config.findOne({ key: 'platform' }).select('-value.logo').lean(),
         ServiceRequest.aggregate([
-          { $match: { 'payment.amount': { $gt: 0 } } },
-          { $group: { _id: null, total: { $sum: '$payment.amount' } } },
+          { $match: { 'payment.at': { $exists: true } } },
+          { $group: { _id: null, total: { $sum: { $add: ['$payment.amount', { $ifNull: ['$payment.deposit', 0] }] } } } },
         ]),
         shopPlan() === 'full' ? Part.countDocuments({ active: true, $expr: { $lte: ['$stock', '$minStock'] } }) : 0,
       ]);

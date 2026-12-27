@@ -34,6 +34,7 @@ const ticket = (extra = {}) => ({
   ...extra,
 });
 const ids = {};
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 
 before(async () => {
   if (!base) return;
@@ -863,7 +864,7 @@ test('paket: coba gratis sehari, tahunan seharga sepuluh bulan, dan batas Dasar'
   assert.deepEqual((await call('/meta')).body.rentPrices, { basic: 199000, full: 249000 });
   const form = { storeName: 'Servis Dasar', ownerName: 'Sari', phone: '081234567890', email: 'sari@uji.test', city: 'Padang' };
   assert.equal((await call('/platform/signup', { method: 'POST', body: { ...form, plan: 'gratis' } })).status, 400);
-  assert.equal((await call('/platform/signup', { method: 'POST', body: { ...form, plan: 'basic', billing: 'year' } })).status, 201);
+  assert.equal((await call('/platform/signup', { method: 'POST', body: { ...form, plan: 'basic', billing: 'half' } })).status, 201);
   const mine = async () => {
     const { tenants, invoices } = (await root('/platform/tenants')).body;
     const tenant = tenants.find((t) => t.storeName === form.storeName);
@@ -871,6 +872,16 @@ test('paket: coba gratis sehari, tahunan seharga sepuluh bulan, dan batas Dasar'
   };
   const { _id: id } = (await mine()).tenant;
   const { key } = (await root(`/platform/tenants/${id}/activate`, 'POST', { address: 'https://dasar.test', trial: true })).body;
+  // Bayar enam bulan: harga lima bulan, masa sewa enam bulan.
+  const half = { ...form, storeName: 'Servis Setengah', plan: 'full', billing: 'half' };
+  const { _id: halfId } = (await root('/platform/tenants', 'POST', half)).body;
+  await root(`/platform/tenants/${halfId}/activate`, 'POST', { address: 'https://setengah.test' });
+  const bill = (await root('/platform/tenants')).body.invoices.find((i) => i.tenantId === halfId);
+  assert.equal(bill.amount, 1245000);
+  const months = (day) => Number(day.slice(0, 4)) * 12 + Number(day.slice(5, 7));
+  const after = new Date(Date.parse(bill.periodEnd) + 864e5).toISOString();
+  assert.equal(months(after) - months(bill.periodStart), 6);
+  await root(`/platform/tenants/${id}/plan`, 'POST', { plan: 'basic', billing: 'year' });
   await createDueInvoices();
   assert.equal((await mine()).invoices.length, 0);
 
@@ -893,10 +904,13 @@ test('paket: coba gratis sehari, tahunan seharga sepuluh bulan, dan batas Dasar'
     assert.deepEqual([invoices.length, invoices[0].amount, invoices[0].plan], [1, 1990000, 'basic']);
     assert.equal(tenant.nextStart.slice(0, 4) - invoices[0].periodStart.slice(0, 4), 1);
     assert.equal(await plan(), 'basic');
-    for (const [path, method] of [['/admin/cash'], ['/parts'], ['/parts', 'POST'], ['/admin/expenses', 'POST'], [`/services/${id}/parts`]])
+    for (const [path, method] of [['/admin/cash'], ['/parts'], ['/parts', 'POST'], ['/admin/expenses', 'POST'], [`/services/${id}/parts`], [`/services/${id}/deposits`, 'POST'], [`/admin/users/${id}/commission`, 'PATCH']])
       assert.equal((await root(path, method, method && {})).status, 402);
     assert.equal((await call('/parts')).status, 401);
     assert.equal((await staff(4)).status, 402);
+    const walkIn = (extra) => root('/services/walk-in', 'POST', { customerName: 'Bu Nur', customerPhone: '081277778888', device: { brand: 'Vivo', model: 'Y20', type: 'Phone' }, category: 'Ganti layar', complaint: 'Layar mati', ...extra });
+    assert.equal((await walkIn({ media: [PNG] })).status, 402);
+    assert.equal((await walkIn({ condition: { faults: ['screen'], signature: PNG } })).status, 201);
     const status = (user, value) => root(`/admin/users/${user}/status`, 'PATCH', { status: value, reason: 'Uji batas paket' });
     const last = extra[2].body.id;
     assert.equal((await status(last, 'suspended')).status, 200);
@@ -966,4 +980,72 @@ test('suku cadang dan kas: stok terpotong, modal tersembunyi, untung terhitung',
   assert.equal(report.totals.cashOut - before.cashOut, 250000);
   assert.equal((await api(`/admin/expenses/${spent.body._id}`, 'DELETE')).status, 204);
   assert.equal((await api('/admin/cash', 'GET')).body.totals.cashOut - before.cashOut, 200000);
+});
+
+test('kondisi, tautan status, uang muka, dan komisi', { skip }, async () => {
+  const api = (path, method, body, as = 'root') => call(path, { as, method, body });
+  assert.equal((await api(`/admin/users/${ids.tech2}/commission`, 'PATCH', { percent: 40 }, 'admin')).status, 403);
+  assert.equal((await api(`/admin/users/${ids.customer}/commission`, 'PATCH', { percent: 40 })).status, 404);
+  assert.equal((await api(`/admin/users/${ids.tech2}/commission`, 'PATCH', { percent: 40 })).status, 204);
+  const before = (await api('/admin/cash', 'GET')).body.totals;
+  const made = await api('/services/walk-in', 'POST', {
+    customerName: 'Pak Anto',
+    customerPhone: '081233334444',
+    device: { brand: 'Realme', model: 'C15', type: 'Phone' },
+    category: 'Ganti layar',
+    complaint: 'Layar bergaris',
+    technicianId: ids.tech2,
+    media: [PNG],
+    condition: { faults: ['screen', 'camera'], note: 'Bodi lecet', signature: PNG },
+  });
+  assert.equal(made.status, 201);
+  const at = `/services/${made.body._id}`;
+  const detail = (await api(at, 'GET', undefined, 'tech2')).body;
+  assert.deepEqual([detail.condition.faults, detail.condition.signature], [['screen', 'camera'], PNG]);
+  assert.equal((await api(`${at}/condition`, 'POST', { faults: [] })).status, 409);
+  assert.equal(JSON.stringify((await api('/services', 'GET')).body).includes('base64'), false);
+
+  // Tautan status: tanpa masuk, tanpa data pribadi, dan tidak bisa ditebak dari id tiket.
+  const link = await call(`/status?key=${detail.statusKey}`);
+  assert.deepEqual([link.status, link.body.status, link.body.device.model], [200, 'confirmed', 'C15']);
+  assert.deepEqual(Object.keys(link.body).sort(), ['device', 'receivedAt', 'status', 'ticket', 'times', 'updatedAt', 'warrantyUntil']);
+  const flipped = detail.statusKey.slice(0, -1) + (detail.statusKey.endsWith('A') ? 'B' : 'A');
+  for (const key of ['', made.body._id, flipped, `${detail.statusKey}x`])
+    assert.equal((await call(`/status?key=${key}`)).status, 404);
+  assert.equal((await call('/status?key[$ne]=x')).status, 404);
+
+  // Pelanggan yang memesan online melihat catatan kondisi tanpa gambar tanda tangan.
+  const online = (await api('/services', 'POST', ticket(), 'customer')).body.request._id;
+  assert.equal((await api(`/services/${online}/condition`, 'POST', { signature: PNG }, 'customer')).status, 403);
+  assert.equal((await api(`/services/${online}/condition`, 'POST', { signature: 'data:image/jpeg;base64,/9j/' })).status, 400);
+  assert.equal((await api(`/services/${online}/condition`, 'POST', { untested: true, signature: PNG })).status, 201);
+  const own = (await api(`/services/${online}`, 'GET', undefined, 'customer')).body;
+  assert.deepEqual([own.condition.signed, own.condition.signature, own.statusKey], [true, undefined, undefined]);
+
+  const deposit = (amount, as = 'tech2') => api(`${at}/deposits`, 'POST', { amount, method: 'cash' }, as);
+  assert.equal((await deposit(50000, 'customer')).status, 403);
+  assert.equal((await deposit(50000, 'tech')).status, 404);
+  assert.equal((await deposit(500000)).status, 201);
+  const quote = await api(`${at}/quotes`, 'POST', { diagnosis: 'Panel rusak', items: [{ description: 'Panel', amount: 300000 }] });
+  await api(`${at}/quotes/${quote.body._id}/decision`, 'POST', { decision: 'approve' });
+  await api(`${at}/status`, 'PATCH', { status: 'in_progress' });
+  const pay = (amount) => api(`${at}/payment`, 'POST', { method: 'transfer', amount });
+  assert.equal((await pay(0)).status, 409);
+  assert.equal((await api(`${at}/deposits/refund`, 'POST', { method: 'cash' })).status, 200);
+  assert.equal((await api(`${at}/deposits/refund`, 'POST', { method: 'cash' })).status, 409);
+  assert.equal((await deposit(100000)).status, 201);
+  assert.equal((await pay(300000)).status, 400);
+  assert.equal((await pay(200000)).status, 201);
+  assert.equal((await deposit(1000)).status, 409);
+  // Persen yang diganti kemudian tidak mengubah komisi servis yang sudah dibayar.
+  await api(`/admin/users/${ids.tech2}/commission`, 'PATCH', { percent: 10 });
+  const { totals, services, technicians } = (await api('/admin/cash', 'GET')).body;
+  const row = services.find((s) => s._id === made.body._id);
+  assert.deepEqual([row.amount, row.profit, row.commission], [300000, 300000, 120000]);
+  assert.ok(technicians.find((t) => t._id === ids.tech2).commission >= 120000);
+  assert.deepEqual(
+    ['cashIn', 'cashOut', 'bankIn', 'service', 'profit'].map((key) => totals[key] - before[key]),
+    [600000, 500000, 200000, 800000, 300000]
+  );
+  await api(`/admin/users/${ids.tech2}/commission`, 'PATCH', { percent: 0 });
 });

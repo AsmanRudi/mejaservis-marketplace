@@ -1,7 +1,8 @@
 import { useState } from 'react';
-import { Plus } from 'lucide-react';
+import { Download, Plus } from 'lucide-react';
 import { Boxes, Wallet } from '../icons.jsx';
-import { attempt, date, money, paymentMethods } from '../lib.js';
+import { download, workbook } from '../xlsx.js';
+import { attempt, date, money, paymentMethods, shortId } from '../lib.js';
 import { Empty, Field, List, Loading, PageTitle, Panel, Pill, Row, Stats, ask, deviceName, useLoad } from '../ui.jsx';
 
 const expenseCategories = {
@@ -64,6 +65,46 @@ export function CashPage({ apiCall, notify, onService }) {
     )
       run(() => apiCall(`/admin/expenses/${e._id}`, { method: 'DELETE' }), 'Pengeluaran dihapus.');
   }
+  // Semua angka diambil dari laporan yang sedang tampil.
+  function exportExcel() {
+    const t = data.totals;
+    const isoDay = (at) => new Date(new Date(at).getTime() + 7 * 3600e3).toISOString().slice(0, 10);
+    download(
+      workbook([
+        {
+          name: 'Ringkasan',
+          rows: [
+            ['Keterangan', 'Rupiah'],
+            ['Uang masuk', t.cashIn + t.bankIn],
+            ['Uang keluar', t.cashOut + t.bankOut],
+            ['Sisa', t.cashIn + t.bankIn - t.cashOut - t.bankOut],
+            ['Untung servis', t.profit],
+            ['Komisi teknisi', t.commission],
+          ],
+        },
+        { name: 'Per hari', rows: [['Tanggal', 'Masuk', 'Keluar'], ...data.days.map((d) => [d.date, d.in, d.out])] },
+        {
+          name: 'Servis',
+          rows: [
+            ['Tanggal dibayar', 'Tiket', 'Perangkat', 'Jenis servis', 'Biaya', 'Modal', 'Untung', 'Komisi'],
+            ...data.services.map((s) => [isoDay(s.paidAt), shortId(s._id), deviceName(s), s.category, s.amount, s.cost, s.profit, s.commission]),
+          ],
+        },
+        {
+          name: 'Pengeluaran',
+          rows: [
+            ['Tanggal', 'Untuk apa', 'Jumlah', 'Dibayar dari', 'Catatan'],
+            ...data.expenses.map((e) => [e.date, expenseCategories[e.category], e.amount, paymentMethods[e.method], e.note]),
+          ],
+        },
+        {
+          name: 'Komisi',
+          rows: [['Teknisi', 'Jumlah servis', 'Untung servis', 'Komisi'], ...data.technicians.map((p) => [p.name, p.services, p.profit, p.commission])],
+        },
+      ]),
+      `kas-${month}.xlsx`
+    );
+  }
   const t = data?.month === month ? data.totals : null;
   const moneyIn = t && t.cashIn + t.bankIn;
   const moneyOut = t && t.cashOut + t.bankOut;
@@ -73,9 +114,14 @@ export function CashPage({ apiCall, notify, onService }) {
         title="Kas dan laporan"
         description="Uang masuk dari servis dan barang terhitung sendiri. Anda hanya mencatat pengeluaran."
         action={
-          <button className="btn btn-primary" onClick={add}>
-            <Plus size={18} /> Catat pengeluaran
-          </button>
+          <div className="actions">
+            <button className="btn btn-primary" onClick={add}>
+              <Plus size={18} /> Catat pengeluaran
+            </button>
+            <button className="btn" onClick={exportExcel} disabled={!t}>
+              <Download size={18} /> Unduh Excel
+            </button>
+          </div>
         }
       />
       <div className="month-pick">
@@ -94,7 +140,7 @@ export function CashPage({ apiCall, notify, onService }) {
               ['Uang masuk', money(moneyIn)],
               ['Uang keluar', money(moneyOut)],
               ['Sisa bulan ini', money(moneyIn - moneyOut)],
-              ['Untung servis', money(t.service - t.partsCost), 'Biaya servis dikurangi modal suku cadang'],
+              ['Untung servis', money(t.profit), 'Servis lunas dikurangi modal suku cadang'],
             ]}
           />
           <div className="split">
@@ -107,6 +153,8 @@ export function CashPage({ apiCall, notify, onService }) {
                   ['Masuk lewat rekening', t.bankIn],
                   ['Keluar tunai', t.cashOut],
                   ['Keluar dari rekening', t.bankOut],
+                  ...(t.depositsIn ? [['Termasuk uang muka servis', t.depositsIn]] : []),
+                  ...(t.depositsOut ? [['Termasuk uang muka dikembalikan', t.depositsOut]] : []),
                   ...(t.refunds ? [['Termasuk uang dikembalikan ke pembeli', t.refunds]] : []),
                 ].map(([label, value]) => (
                   <div key={label}>
@@ -125,6 +173,15 @@ export function CashPage({ apiCall, notify, onService }) {
               {!data.days.length && <p>Belum ada uang masuk atau keluar pada bulan ini.</p>}
             </Panel>
           </div>
+          <Panel title="Komisi teknisi" text="Dihitung dari untung servis yang sudah lunas. Atur persennya di menu Karyawan.">
+            {data.technicians.map((p) => (
+              <Row key={p._id} title={p.name} text={`${p.services} servis, untung ${money(p.profit)}`}>
+                <b>{money(p.commission)}</b>
+              </Row>
+            ))}
+            {!data.technicians.length && <p>Belum ada komisi pada bulan ini.</p>}
+            {data.technicians.length > 0 && <p>Setelah komisi dibayarkan, catat sebagai pengeluaran Gaji supaya sisa kasnya benar.</p>}
+          </Panel>
           <Panel title="Pengeluaran">
             {data.expenses.map((e) => (
               <Row
@@ -149,7 +206,7 @@ export function CashPage({ apiCall, notify, onService }) {
                 key={s._id}
                 title={deviceName(s)}
                 text={`${s.category}, dibayar ${date(s.paidAt)}`}
-                note={`Biaya ${money(s.amount)}, modal ${money(s.cost)}`}
+                note={`Biaya ${money(s.amount)}, modal ${money(s.cost)}${s.commission ? `, komisi ${money(s.commission)}` : ''}`}
                 onClick={() => onService(s._id)}
               >
                 <b>{money(s.profit)}</b>
@@ -274,6 +331,7 @@ export function ServiceParts({ service, apiCall, notify, manager }) {
     if (values) run(path, { method: 'POST', body: numbers(values, 'quantity') }, 'Suku cadang dicatat.');
   }
   const rows = used.data || [];
+  const paid = service.payment ? service.payment.amount + (service.payment.deposit || 0) : 0;
   const cost = rows.reduce((sum, u) => sum + (u.cost || 0) * u.quantity, 0);
   return (
     <Panel title="Suku cadang terpakai" text="Hanya terlihat oleh petugas toko." action="Pakai suku cadang" onAction={add}>
@@ -288,7 +346,7 @@ export function ServiceParts({ service, apiCall, notify, manager }) {
       {used.data && !rows.length && <p>Belum ada.</p>}
       {manager && service.payment && (
         <p>
-          Untung servis ini <b>{money(service.payment.amount - cost)}</b>, dari biaya {money(service.payment.amount)} dikurangi modal {money(cost)}.
+          Untung servis ini <b>{money(paid - cost)}</b>, dari biaya {money(paid)} dikurangi modal {money(cost)}.
         </p>
       )}
     </Panel>

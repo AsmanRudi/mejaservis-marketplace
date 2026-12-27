@@ -1,7 +1,7 @@
 import { ArrowRight, Check, MessageCircle, Plus, X } from 'lucide-react';
 import { AppWindow, BarChart3, BatteryCharging, Building2, CalendarDays, CalendarX, Camera, CircleCheck, CircleDollarSign, CircleHelp, ClipboardList, ClipboardPlus, Database, FileX, Globe, Headphones, KeyRound, Landmark, Laptop, LayoutGrid, LockKeyhole, MessageSquare, Package, PhoneCall, Pointer, ReceiptText, Route, Scale, ShieldCheck, ShoppingBag, ShoppingCart, Smartphone, Store, Tablet, TriangleAlert, User, UserCog, Users, Wrench, Gift } from '../icons.jsx';
 import { useState } from 'react';
-import { money, planNames, planPrice, providerPhone, waLink } from '../lib.js';
+import { billings, money, planNames, planPrice, providerPhone, waLink } from '../lib.js';
 import { Simulation } from './Simulation.jsx';
 import '../landing.css';
 
@@ -30,7 +30,7 @@ const answers = [
 const features = [
   [Camera, 'Tiket servis dan foto', 'Merek, tipe, keluhan, dan foto tersimpan di satu tiket. Pelanggan bisa membuatnya dari rumah.'],
   [ReceiptText, 'Penawaran biaya', 'Kirim rincian komponen dan ongkos kerja. Pelanggan menyetujui, menolak, atau menunggu revisi.'],
-  [Wrench, 'Tahap perbaikan', 'Tiket bergerak dari permintaan baru, diagnosis, perbaikan, sampai sudah diserahkan.'],
+  [Wrench, 'Cek status lewat QR', 'Pelanggan memindai QR di nota atau membuka tautan, lalu melihat tahap perbaikannya tanpa akun.'],
   [MessageSquare, 'Pesan di dalam tiket', 'Tanya jawab dengan pelanggan menempel pada perangkatnya. Teknisi pengganti bisa membaca dari awal.'],
   [ShieldCheck, 'Garansi dan klaim', 'Garansi terbit saat perangkat diserahkan. Klaim masuk beserta alasannya, lalu toko memutuskan.'],
   [ShoppingCart, 'Toko online', 'Jual HP bekas dan aksesori dengan foto, stok, ongkir, dan pembayaran transfer.'],
@@ -51,31 +51,52 @@ const views = [
 const compare = [
   ['Perangkat masuk', 'Tiket dengan foto dan nomor', 'Tulisan tangan di nota'],
   ['Persetujuan biaya', 'Tombol Setujui di HP pelanggan', 'Telepon atau chat pribadi'],
-  ['Kabar perbaikan', 'Pelanggan membuka halaman status', 'Pelanggan bertanya ke teknisi'],
+  ['Kabar perbaikan', 'Pelanggan memindai QR di nota', 'Pelanggan bertanya ke teknisi'],
   ['Garansi', 'Terbit dengan tanggal berakhir', 'Kartu kertas'],
   ['Pembayaran servis', 'Tercatat per tiket', 'Dihitung dari isi laci'],
 ];
 const plans = [
   {
     id: 'basic',
-    badge: 'Untuk mulai mencatat',
-    text: 'Servis, nota, dan garansi rapi untuk toko kecil.',
-    yes: ['Terima servis dan daftar servis', 'Persetujuan biaya dari HP pelanggan', 'Nota dan garansi digital', 'Barang dan pesanan online', '2 karyawan selain pemilik'],
-    no: ['Stok suku cadang', 'Kas dan untung tiap servis', 'Tanpa iklan MejaServis'],
+    badge: 'Untuk mulai rapi',
+    text: 'Pelanggan melihat sendiri servisnya sampai mana.',
+    yes: [
+      'Pelanggan mengecek status sendiri lewat tautan atau QR di nota',
+      'Pelanggan memesan servis dari HP-nya',
+      'Pesan WhatsApp siap kirim di tiap tahap servis',
+      'Kondisi HP tercatat dan ditandatangani pelanggan',
+      'Persetujuan biaya, garansi, dan nota printer thermal',
+      'Jual HP dan aksesori lewat web toko',
+      '2 karyawan selain pemilik',
+    ],
+    no: ['Foto kondisi dan uang muka', 'Kas, suku cadang, dan untung tiap servis', 'Komisi teknisi dan unduh Excel', 'Halaman toko tanpa iklan MejaServis'],
   },
   {
     id: 'full',
-    badge: 'Semua fitur',
-    text: 'Untuk pemilik yang ingin tahu untungnya.',
-    yes: ['Semua isi paket Dasar', 'Stok suku cadang dan harga modal', 'Kas masuk dan keluar', 'Untung tiap servis', 'Karyawan tanpa batas', 'Tanpa iklan MejaServis di halaman toko'],
+    badge: 'Disarankan',
+    text: 'Anda tahu untung toko tanpa menghitung sendiri.',
+    yes: [
+      'Semua isi paket Dasar',
+      'Foto kondisi HP jadi bukti saat diterima',
+      'Uang muka tercatat dan langsung memotong tagihan',
+      'Untung tiap servis terlihat setelah modal suku cadang',
+      'Stok suku cadang berkurang saat dipakai, dengan pengingat hampir habis',
+      'Komisi teknisi terhitung sendiri',
+      'Kas harian dan laporan bulanan yang bisa diunduh ke Excel',
+      'Karyawan tanpa batas dan tanpa iklan MejaServis',
+    ],
     no: [],
   },
 ];
+// Dibulatkan ke atas, jadi harga yang tertulis tidak pernah lebih murah dari sebenarnya.
+const roundUp = (value, step) => Math.ceil(value / step) * step;
 const questions = [
   ['Apakah data toko saya tercampur dengan toko lain?', 'Tidak. Setiap toko memakai database sendiri, jadi data pelanggan dan catatan keuangan Anda terpisah.'],
-  ['Bagaimana membayar sewanya?', 'Pilih per bulan, atau setahun seharga 10 bulan. Tagihannya terbit sendiri di menu Tagihan sewa. Anda transfer, lalu kami tandai lunas setelah uangnya masuk.'],
+  ['Bagaimana membayar sewanya?', 'Pilih per bulan, 6 bulan dengan bayar 5 bulan, atau setahun dengan bayar 10 bulan. Tagihannya terbit sendiri di menu Tagihan sewa. Anda transfer, lalu kami tandai lunas setelah uangnya masuk.'],
   ['Bagaimana coba gratisnya?', 'Semua fitur paket Lengkap terbuka selama 1 hari sejak toko Anda aktif. Setelah itu berlaku paket yang Anda pilih dan tagihan pertama terbit.'],
-  ['Apa yang terjadi kalau pindah dari Lengkap ke Dasar?', 'Menu Suku cadang dan Kas ditutup, tetapi catatannya tetap tersimpan dan terbuka lagi saat Anda kembali ke Lengkap.'],
+  ['Apa yang terjadi kalau pindah dari Lengkap ke Dasar?', 'Suku cadang, kas, dan fitur Lengkap lainnya ditutup, tetapi catatannya tetap tersimpan dan terbuka lagi saat Anda kembali ke Lengkap.'],
+  ['Apa yang terlihat di tautan status servis?', 'Hanya merek dan tipe perangkat, nomor tiket, tahap servis, dan masa garansi. Nama, nomor HP, biaya, foto, dan tanda tangan tidak ditampilkan.'],
+  ['Apakah pesan WhatsApp terkirim sendiri?', 'Tidak. Teksnya sudah disiapkan sesuai tahap servis, lalu petugas toko menekan kirim di WhatsApp.'],
   ['Apakah pelanggan harus memasang aplikasi?', 'Tidak. Pelanggan membuka alamat toko Anda lewat browser di HP atau komputer.'],
   ['Bagaimana pelanggan membayar?', 'Servis dibayar tunai, transfer, atau QRIS toko Anda, lalu dicatat teknisi. Belanja produk dibayar dengan transfer ke rekening toko, lalu admin mengonfirmasi.'],
   ['Apakah bisa memakai nama dan logo toko sendiri?', 'Bisa. Nama, logo, alamat, jam buka, dan nomor WhatsApp diatur dari halaman admin.'],
@@ -156,7 +177,7 @@ function HeroScene() {
 
 export function Landing({ prices, onSignup, onDemo }) {
   const [billing, setBilling] = useState('month');
-  const year = billing === 'year';
+  const { months, paid, label } = billings[billing];
   const wa = waLink(providerPhone, 'Halo, saya ingin memakai MejaServis untuk toko servis saya.');
   const goTo = (id) => document.getElementById(id).scrollIntoView({ behavior: 'smooth' });
   const demo = (className) => (
@@ -384,14 +405,15 @@ export function Landing({ prices, onSignup, onDemo }) {
 
       <section className="l-section" id="paket">
         <div className="wrap">
-          <Heading icon={Package} label="Paket" first="Pilih paket" second="sesuai besar toko Anda" />
+          <Heading icon={Package} label="Paket" first="Pilih paket" second="sesuai besar toko Anda">
+            Di kedua paket, pelanggan bisa memesan servis dan mengecek statusnya dari HP sendiri.
+          </Heading>
           <div className="plan-switch" role="group" aria-label="Lama sewa">
-            <button aria-pressed={!year} onClick={() => setBilling('month')}>
-              1 bulan
-            </button>
-            <button aria-pressed={year} onClick={() => setBilling('year')}>
-              1 tahun <em>Bayar 10 bulan</em>
-            </button>
+            {Object.entries(billings).map(([id, b]) => (
+              <button key={id} aria-pressed={billing === id} onClick={() => setBilling(id)}>
+                {b.label} {b.paid < b.months && <em>Gratis {b.months - b.paid} bulan</em>}
+              </button>
+            ))}
           </div>
           <div className="plans">
             {plans.map(({ id, badge, text, yes, no }) => (
@@ -400,17 +422,25 @@ export function Landing({ prices, onSignup, onDemo }) {
                 <h3>Paket {planNames[id]}</h3>
                 <p>{text}</p>
                 <strong>
-                  {money(planPrice(prices, id, billing))} <small>per {year ? 'tahun' : 'bulan'}</small>
+                  {months > 1 && <small>setara</small>} {money(roundUp(planPrice(prices, id, billing) / months, 1000))} <small>per bulan</small>
                 </strong>
-                <p className="plan-save">
-                  {year ? (
+                <div className="plan-save">
+                  {months > 1 ? (
                     <>
-                      <s>{money(prices[id] * 12)}</s> <b>Hemat {money(prices[id] * 2)}</b>
+                      <p>
+                        Dibayar <b>{money(planPrice(prices, id, billing))}</b> untuk {label}
+                      </p>
+                      <p>
+                        <s>{money(prices[id] * months)}</s> <b className="plan-cut">Hemat {money(prices[id] * (months - paid))}</b>
+                      </p>
                     </>
                   ) : (
-                    'Untuk satu toko, tanpa biaya per transaksi'
+                    <>
+                      <p>Sekitar {money(roundUp(prices[id] / 30, 100))} per hari untuk satu toko</p>
+                      <p>{id === 'full' ? `Hanya beda ${money(prices.full - prices.basic)} per bulan dari paket Dasar` : 'Tanpa biaya per transaksi'}</p>
+                    </>
                   )}
-                </p>
+                </div>
                 <button className={`btn btn-large btn-full ${id === 'full' ? 'btn-primary' : 'l-dark'}`} onClick={() => (onSignup || onDemo)({ plan: id, billing })}>
                   {onSignup ? `Pilih ${planNames[id]}` : 'Lihat contoh toko'}
                 </button>

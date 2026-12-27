@@ -1,8 +1,8 @@
 import mongoose from 'mongoose';
 import { z } from 'zod';
-import { Expense, Part, PartUse, Payment, ServiceRequest } from '../models.js';
+import { Account, Commission, Expense, Part, PartUse, Payment, ServiceRequest } from '../models.js';
 import { fullPlan } from './rent.js';
-import { audit, isAdmin, setFields } from './shared.js';
+import { accountsById, audit, isAdmin, setFields } from './shared.js';
 
 // Kas dihitung per tanggal WIB, sama seperti tagihan sewa.
 const dayOf = (at) => new Date(new Date(at).getTime() + 7 * 3600e3).toISOString().slice(0, 10);
@@ -35,14 +35,26 @@ export async function cashReport(month) {
   const [year, number] = month.split('-').map(Number);
   const end = new Date(Date.UTC(year, number, 1) - 7 * 3600e3);
   const range = { $gte: start, $lt: end };
-  const [services, sales, refunds, expenses] = await Promise.all([
-    ServiceRequest.find({ 'payment.at': range }).select('payment device category').lean(),
+  const [touched, sales, refunds, expenses] = await Promise.all([
+    ServiceRequest.find({ $or: [{ 'payment.at': range }, { 'deposits.at': range }, { 'deposits.refundedAt': range }] })
+      .select('payment deposits device category')
+      .lean(),
     Payment.find({ status: { $in: ['paid', 'refunded'] }, paidAt: range }).select('amount method paidAt').lean(),
     // shortcut: retur bertahap dicatat pada tanggal retur terakhir, simpan per retur bila sering terjadi.
     Payment.find({ refundedAmount: { $gt: 0 }, refundedAt: range }).select('refundedAmount method refundedAt').lean(),
     Expense.find({ date: { $gte: `${month}-01`, $lte: `${month}-31` } }).sort({ date: -1, createdAt: -1 }).lean(),
   ]);
-  const uses = await PartUse.find({ requestId: { $in: services.map((s) => String(s._id)) } }).lean();
+  const within = (at) => at >= start && at < end;
+  // Uang muka masuk kas pada tanggal diterima, sedangkan untung dihitung saat servisnya lunas.
+  const services = touched.filter((s) => s.payment && within(s.payment.at));
+  const deposits = touched.flatMap((s) => s.deposits || []);
+  const paidIds = services.map((s) => String(s._id));
+  const [uses, commissions] = await Promise.all([
+    PartUse.find({ requestId: { $in: paidIds } }).lean(),
+    Commission.find({ requestId: { $in: paidIds } }).lean(),
+  ]);
+  const shares = new Map(commissions.map((c) => [c.requestId, c]));
+  const names = await accountsById(commissions.map((c) => c.technicianId), 'name');
   const partsCost = new Map();
   for (const use of uses)
     partsCost.set(use.requestId, (partsCost.get(use.requestId) || 0) + use.cost * use.quantity);
@@ -63,29 +75,51 @@ export async function cashReport(month) {
     days.set(date, day);
   };
   for (const s of services) add(dayOf(s.payment.at), s.payment.amount, s.payment.method, 'service');
+  for (const d of deposits) {
+    if (within(d.at)) add(dayOf(d.at), d.amount, d.method, 'service');
+    if (d.refundedAt && within(d.refundedAt)) add(dayOf(d.refundedAt), d.amount, d.refundMethod);
+  }
   for (const p of sales) add(dayOf(p.paidAt), p.amount, p.method, 'goods');
   for (const p of refunds) add(dayOf(p.refundedAt), p.refundedAmount, p.method);
   for (const e of expenses) add(e.date, e.amount, e.method);
   const serviceRows = services
     .map((s) => {
       const cost = partsCost.get(String(s._id)) || 0;
+      const amount = s.payment.amount + (s.payment.deposit || 0);
+      const share = shares.get(String(s._id));
       return {
         _id: s._id,
         device: s.device,
         category: s.category,
         paidAt: s.payment.at,
-        amount: s.payment.amount,
+        amount,
         cost,
-        profit: s.payment.amount - cost,
+        profit: amount - cost,
+        technicianId: share?.technicianId,
+        commission: share ? Math.max(0, Math.round(((amount - cost) * share.percent) / 100)) : 0,
       };
     })
     .sort((a, b) => b.paidAt - a.paidAt);
+  const technicians = new Map();
+  for (const s of serviceRows.filter((row) => row.technicianId)) {
+    const row = technicians.get(s.technicianId) || { _id: s.technicianId, name: names.get(s.technicianId)?.name || 'Teknisi', services: 0, profit: 0, commission: 0 };
+    row.services += 1;
+    row.profit += s.profit;
+    row.commission += s.commission;
+    technicians.set(s.technicianId, row);
+  }
+  const sum = (key) => serviceRows.reduce((total, s) => total + s[key], 0);
   return {
     month,
+    technicians: [...technicians.values()].sort((a, b) => b.commission - a.commission),
     totals: {
       ...totals,
+      depositsIn: deposits.reduce((total, d) => total + (within(d.at) ? d.amount : 0), 0),
+      depositsOut: deposits.reduce((total, d) => total + (d.refundedAt && within(d.refundedAt) ? d.amount : 0), 0),
+      profit: sum('profit'),
+      commission: sum('commission'),
       refunds: refunds.reduce((sum, p) => sum + p.refundedAmount, 0),
-      partsCost: serviceRows.reduce((sum, s) => sum + s.cost, 0),
+      partsCost: sum('cost'),
     },
     days: [...days.values()].sort((a, b) => b.date.localeCompare(a.date)),
     services: serviceRows,
@@ -132,6 +166,17 @@ export function registerFinanceRoutes(app, { requireAuth, allow }) {
       category: row.category,
       note: row.note,
     });
+    res.status(204).end();
+  });
+
+  app.patch('/api/admin/users/:id/commission', requireAuth, allow('super_admin'), fullPlan, async (req, res) => {
+    const { percent } = z.object({ percent: z.number().min(0).max(100) }).strict().parse(req.body);
+    const account = await Account.findOneAndUpdate(
+      { _id: req.params.id, roles: { $in: ['technician_internal', 'technician_partner', 'admin', 'super_admin'] } },
+      { $set: { commissionPercent: percent } }
+    );
+    if (!account) return res.status(404).json({ error: 'Karyawan tidak ditemukan.' });
+    await audit(req.user.id, 'commission.updated', 'Account', account.id, { percent });
     res.status(204).end();
   });
 

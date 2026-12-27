@@ -19,6 +19,7 @@ import { StoreHome } from './pages/Home.jsx';
 import { Landing } from './pages/Landing.jsx';
 import { AuthModal } from './pages/Auth.jsx';
 import { InfoPage } from './pages/Info.jsx';
+import { StatusPage } from './pages/Status.jsx';
 import { ServicesPage, ServiceDetail, WarrantyPage } from './pages/Services.jsx';
 import { CartPage, CheckoutModal, Marketplace, OrderDetail, OrdersPage, ProductModal } from './pages/Shop.jsx';
 import AssistantChat from './AssistantChat.jsx';
@@ -365,7 +366,7 @@ function App() {
     <div className="page">
       <Empty
         title="Bagian ini ada di paket Lengkap"
-        text="Toko ini memakai paket Dasar. Catatan suku cadang dan kas yang sudah ada tetap tersimpan."
+        text="Toko ini memakai paket Dasar. Catatan yang sudah ada tetap tersimpan."
         action={role === 'super_admin' ? 'Lihat paket' : undefined}
         onAction={() => go('rent')}
       />
@@ -498,6 +499,7 @@ function App() {
     staff: () => (isAdminRole(role) ? <StaffPage {...shared} /> : staffOnly),
     rent: () => (role === 'super_admin' ? <RentPage {...shared} /> : staffOnly),
     warranty: () => <WarrantyPage {...shared} />,
+    status: () => <StatusPage key={window.location.hash} apiCall={apiCall} />,
   };
   const gate = !user && gates[activePage];
 
