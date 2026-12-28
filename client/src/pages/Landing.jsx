@@ -1,5 +1,5 @@
 import { ArrowRight, Check, MessageCircle, Plus, X } from 'lucide-react';
-import { AppWindow, BarChart3, BatteryCharging, Building2, CalendarDays, CalendarX, Camera, CircleCheck, CircleDollarSign, CircleHelp, ClipboardList, ClipboardPlus, Database, FileX, Globe, Headphones, KeyRound, Landmark, Laptop, LayoutGrid, LockKeyhole, MessageSquare, Package, PhoneCall, Pointer, ReceiptText, Route, Scale, ShieldCheck, ShoppingBag, ShoppingCart, Smartphone, Store, Tablet, TriangleAlert, User, UserCog, Users, Wrench, Gift } from '../icons.jsx';
+import { AppWindow, BarChart3, BatteryCharging, Building2, CalendarDays, CalendarX, Camera, CircleCheck, CircleDollarSign, CircleHelp, ClipboardList, ClipboardPlus, FileX, Globe, Headphones, Laptop, LayoutGrid, LockKeyhole, MessageSquare, Package, PhoneCall, Pointer, ReceiptText, Route, Scale, ShieldCheck, ShoppingBag, ShoppingCart, Smartphone, Store, Tablet, TriangleAlert, User, UserCog, Users, Wrench, Gift } from '../icons.jsx';
 import { useState } from 'react';
 import { billings, money, planNames, planPrice, providerPhone, waLink } from '../lib.js';
 import { Simulation } from './Simulation.jsx';
@@ -9,11 +9,11 @@ const trades = [
   [Smartphone, 'Servis HP'], [Laptop, 'Servis laptop'], [Tablet, 'Servis tablet'], [AppWindow, 'Ganti layar'],
   [BatteryCharging, 'Ganti baterai'], [Headphones, 'Jual aksesori'], [ShoppingBag, 'Jual HP bekas'], [Building2, 'Perangkat kantor'],
 ];
-const facts = [
-  [Globe, 'Browser', 'Dibuka di HP, tablet, atau laptop'],
-  [Database, '1 database', 'Khusus toko Anda, terpisah dari toko lain'],
-  [Landmark, 'Rekening toko', 'Pelanggan membayar langsung ke Anda'],
-  [Store, 'Nama sendiri', 'Pelanggan melihat nama dan logo toko Anda'],
+const benefits = [
+  [Smartphone, 'Pesan dan pantau dari HP', 'Pelanggan melihat sendiri tahap servisnya, jadi toko tidak terus ditanya "sudah jadi belum?".', 'Semua paket'],
+  [ShieldCheck, 'Bukti kalau ada komplain', 'Biaya disetujui pelanggan, kondisi HP ditandatangani, dan garansi tercatat.', 'Semua paket'],
+  [Store, 'Website toko sendiri', 'Pelanggan melihat nama dan logo toko Anda, lengkap dengan barang yang dijual.', 'Semua paket'],
+  [CircleDollarSign, 'Untung tiap servis kelihatan', 'Biaya dikurangi modal suku cadang. Stok dan komisi teknisi ikut terhitung.', 'Paket Lengkap'],
 ];
 const problems = [
   [FileX, 'Nota hilang atau tidak terbaca', 'HP sudah selesai, tetapi catatan pemilik dan keluhannya tidak ketemu.'],
@@ -59,31 +59,28 @@ const plans = [
   {
     id: 'basic',
     badge: 'Untuk mulai rapi',
-    text: 'Pelanggan melihat sendiri servisnya sampai mana.',
+    text: 'Pelanggan tenang dan toko punya bukti.',
     yes: [
-      'Pelanggan mengecek status sendiri lewat tautan atau QR di nota',
-      'Pelanggan memesan servis dari HP-nya',
-      'Pesan WhatsApp siap kirim di tiap tahap servis',
-      'Kondisi HP tercatat dan ditandatangani pelanggan',
-      'Persetujuan biaya, garansi, dan nota printer thermal',
-      'Jual HP dan aksesori lewat web toko',
-      '2 karyawan selain pemilik',
+      ['Pesan dan pantau dari HP', 'Pelanggan memindai QR di nota, dan pesan WhatsApp siap kirim di tiap tahap'],
+      ['Bukti kalau ada komplain', 'Persetujuan biaya, kondisi HP bertanda tangan, dan garansi'],
+      ['Website toko sendiri', 'Nama dan logo Anda, plus jual HP dan aksesori'],
+      ['Nota printer thermal', 'Kertas 58 atau 80 mm'],
+      ['2 karyawan', 'Selain pemilik'],
     ],
-    no: ['Foto kondisi dan uang muka', 'Kas, suku cadang, dan untung tiap servis', 'Komisi teknisi dan unduh Excel', 'Halaman toko tanpa iklan MejaServis'],
+    no: ['Untung tiap servis, kas, dan stok suku cadang', 'Komisi teknisi, uang muka, dan foto kondisi', 'Website tanpa iklan MejaServis'],
   },
   {
     id: 'full',
     badge: 'Disarankan',
-    text: 'Anda tahu untung toko tanpa menghitung sendiri.',
+    text: 'Semua itu, ditambah untung yang kelihatan.',
     yes: [
-      'Semua isi paket Dasar',
-      'Foto kondisi HP jadi bukti saat diterima',
-      'Uang muka tercatat dan langsung memotong tagihan',
-      'Untung tiap servis terlihat setelah modal suku cadang',
-      'Stok suku cadang berkurang saat dipakai, dengan pengingat hampir habis',
-      'Komisi teknisi terhitung sendiri',
-      'Kas harian dan laporan bulanan yang bisa diunduh ke Excel',
-      'Karyawan tanpa batas dan tanpa iklan MejaServis',
+      ['Semua isi paket Dasar'],
+      ['Untung tiap servis kelihatan', 'Biaya dikurangi modal suku cadang, dengan kas yang bisa diunduh ke Excel'],
+      ['Stok suku cadang', 'Berkurang saat dipakai dan mengingatkan saat hampir habis'],
+      ['Komisi teknisi', 'Terhitung dari servis yang sudah lunas'],
+      ['Bukti lebih kuat', 'Foto kondisi HP saat diterima'],
+      ['Uang muka', 'Langsung memotong tagihan pelanggan'],
+      ['Karyawan tanpa batas', 'Website toko juga tanpa iklan MejaServis'],
     ],
     no: [],
   },
@@ -198,10 +195,11 @@ export function Landing({ prices, onSignup, onDemo }) {
             <i className="dot" /> Untuk toko servis HP dan laptop
           </span>
           <h1>
-            Terima HP rusak, <em>biaya disetujui dulu.</em> Garansinya tercatat.
+            Pelanggan tenang,
+            <br /> toko aman dari komplain, <em>untung kelihatan.</em>
           </h1>
           <p>
-            Pelanggan membaca rincian biaya dan tahap perbaikan dari HP-nya sendiri. Toko punya catatannya.
+            Pelanggan memantau servis dari HP-nya. Toko memegang bukti biaya, kondisi, dan garansi.
           </p>
         </div>
         <HeroScene />
@@ -254,27 +252,30 @@ export function Landing({ prices, onSignup, onDemo }) {
         </div>
       </div>
 
+      <section className="l-section" id="manfaat">
+        <div className="wrap">
+          <Heading icon={CircleCheck} label="Manfaat" first="Empat hal yang berubah" second="di toko Anda" />
+          <ul className="facts-row">
+            {benefits.map(([Icon, title, text, plan]) => (
+              <li key={title}>
+                <i aria-hidden="true"><Icon /></i>
+                <h3>{title}</h3>
+                <span>{text}</span>
+                <button className="link" onClick={() => goTo('paket')}>
+                  {plan}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+
       <section className="l-section l-tinted" id="simulasi">
         <div className="wrap">
           <Heading icon={Pointer} label="Coba sendiri" first="Tekan tombol menunya," second="selesaikan satu servis">
             Contoh ini memakai urutan kerja yang sama dengan aplikasinya. Tidak ada data yang disimpan.
           </Heading>
           <Simulation action={demo('btn-primary')} />
-        </div>
-      </section>
-
-      <section className="l-section">
-        <div className="wrap">
-          <Heading icon={KeyRound} label="Milik toko" first="Data dan uangnya" second="dipegang toko Anda" />
-          <ul className="facts-row">
-            {facts.map(([Icon, title, text]) => (
-              <li key={title}>
-                <i aria-hidden="true"><Icon /></i>
-                <b>{title}</b>
-                <span>{text}</span>
-              </li>
-            ))}
-          </ul>
         </div>
       </section>
 
@@ -437,7 +438,7 @@ export function Landing({ prices, onSignup, onDemo }) {
                   ) : (
                     <>
                       <p>Sekitar {money(roundUp(prices[id] / 30, 100))} per hari untuk satu toko</p>
-                      <p>{id === 'full' ? `Hanya beda ${money(prices.full - prices.basic)} per bulan dari paket Dasar` : 'Tanpa biaya per transaksi'}</p>
+                      <p>{id === 'full' ? `Tambah ${money(prices.full - prices.basic)} per bulan, untung tiap servis kelihatan` : 'Tanpa biaya per transaksi'}</p>
                     </>
                   )}
                 </div>
@@ -445,9 +446,13 @@ export function Landing({ prices, onSignup, onDemo }) {
                   {onSignup ? `Pilih ${planNames[id]}` : 'Lihat contoh toko'}
                 </button>
                 <ul>
-                  {yes.map((item) => (
-                    <li key={item}>
-                      <Check size={20} /> {item}
+                  {yes.map(([title, detail]) => (
+                    <li key={title}>
+                      <Check size={20} />
+                      <span>
+                        {title}
+                        {detail && <small>{detail}</small>}
+                      </span>
                     </li>
                   ))}
                   {no.map((item) => (
