@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Bell, Package, Wrench } from '../icons.jsx';
 import { attempt, date, dateTime, displayEmail, methods, money, roles } from '../lib.js';
 import { Empty, Field, Loading, OrderRow, PageTitle, Panel, Pill, Row, ServiceRow, Stats, ask, isAdminRole, useLoad } from '../ui.jsx';
+import { Invitations } from './Business.jsx';
 import { TenantsHome } from './Platform.jsx';
 import { OwnerHome } from './Store.jsx';
 import WhatsAppSettings from '../WhatsAppSettings.jsx';
@@ -59,6 +60,7 @@ export function Dashboard(props) {
         title={`Halo, ${user.name.split(' ')[0]}`}
         description={platform && isAdminRole(role) ? 'Toko penyewa dan tagihan sewanya.' : `Anda masuk sebagai ${roles[role].toLowerCase()}.`}
       />
+      {!isAdminRole(role) && <Invitations apiCall={apiCall} notify={notify} onUser={onUser} />}
       <View {...props} key={role} />
       {role === 'seller' && <PayoutPanel {...props} />}
       <Panel title="Akun">

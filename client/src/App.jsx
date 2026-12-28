@@ -153,7 +153,8 @@ function App() {
         updateSession(null);
         notify('Sesi berakhir. Silakan masuk kembali.');
       }
-      if (!response.ok) throw new Error(data?.error || `Permintaan gagal (${response.status}).`);
+      if (!response.ok)
+        throw Object.assign(new Error(data?.error || `Permintaan gagal (${response.status}).`), { status: response.status });
       return data;
     },
     [userId, notify]
@@ -305,6 +306,9 @@ function App() {
     const next = await apiCall('/auth/login', {
       method: 'POST',
       body: { email: payload.email, password: payload.password },
+    }).catch((error) => {
+      if (mode !== 'register' || error.status !== 401) throw error;
+      throw new Error('Akun belum bisa dibuka. Kalau email ini sudah pernah dipakai mendaftar, masuk dengan kata sandi lamanya.');
     });
     updateSession(next);
     setModal(null);

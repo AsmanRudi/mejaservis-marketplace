@@ -32,6 +32,10 @@ const userSchema = new Schema(
   { timestamps: true }
 );
 export const Account = mongoose.models.Account || model('Account', userSchema);
+// Hitungan percobaan, terhapus sendiri setelah masanya lewat.
+const rateLimitSchema = new Schema({ _id: String, hits: Number, expiresAt: Date });
+rateLimitSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
+export const RateLimit = mongoose.models.RateLimit || model('RateLimit', rateLimitSchema);
 export const RoleApplication = modelOf('RoleApplication', { userId: 1, status: 1 });
 export const TechnicianProfile = modelOf('TechnicianProfile', { userId: 1 });
 export const SellerProfile = modelOf('SellerProfile', { userId: 1 });

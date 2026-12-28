@@ -4,7 +4,7 @@ import { z } from 'zod';
 import * as db from '../models.js';
 import { normalizeWhatsAppNumber } from './whatsapp.js';
 import { emailEnabled, sendEmail } from '../email.js';
-import { endSession, failuresByAccount, failuresByIp, resetByEmail, startSession } from '../security.js';
+import { endSession, failuresByAccount, failuresByIp, registerByIp, resetByEmail, startSession } from '../security.js';
 const { Account, PasswordResetToken } = db;
 import {
   ROLES,
@@ -33,7 +33,7 @@ export function registerAuthRoutes(app, { requireAuth, allow }) {
       adapters: ['AI chat optional', 'payment sandbox', 'shipping mock', 'notifications mock'],
     })
   );
-  app.post('/api/auth/register', async (req, res) => {
+  app.post('/api/auth/register', registerByIp, async (req, res) => {
     const input = z
       .object({
         name: z.string().trim().min(2).max(80),
@@ -43,20 +43,24 @@ export function registerAuthRoutes(app, { requireAuth, allow }) {
       })
       .parse(req.body);
     const email = input.email.toLowerCase();
-    if (!isDemo() && email === process.env.SUPER_ADMIN_EMAIL?.trim().toLowerCase())
-      return res.status(409).json({ error: 'Akun admin utama disiapkan melalui proses bootstrap.' });
-    if (await Account.exists({ email }))
-      return res.status(409).json({ error: 'Email sudah terdaftar.' });
     const bcrypt = await import('bcryptjs');
-    const user = await Account.create({
-      ...input,
-      email,
-      passwordHash: await bcrypt.default.hash(input.password, 12),
-      roles: ['customer'],
-      activeRole: 'customer',
-    });
-    await audit(user.id, 'account.registered', 'Account', user.id);
-    res.status(201).json({ user: safe(user) });
+    const passwordHash = await bcrypt.default.hash(input.password, 12);
+    const reserved = !isDemo() && email === process.env.SUPER_ADMIN_EMAIL?.trim().toLowerCase();
+    // Jawaban dan waktunya sama untuk email lama dan baru, agar daftar pelanggan tidak bisa ditebak.
+    // shortcut: mencoba masuk setelah mendaftar masih membedakannya, pakai tautan verifikasi setelah email aktif.
+    if (!reserved && !(await Account.exists({ email }))) {
+      const user = await Account.create({
+        ...input,
+        email,
+        passwordHash,
+        roles: ['customer'],
+        activeRole: 'customer',
+      }).catch((error) => {
+        if (error.code !== 11000) throw error;
+      });
+      if (user) await audit(user.id, 'account.registered', 'Account', user.id);
+    }
+    res.status(201).json({ received: true });
   });
   app.post('/api/auth/login', failuresByIp, failuresByAccount, async (req, res) => {
     const input = z

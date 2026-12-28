@@ -130,8 +130,9 @@ test('alur servis: hanya satu penerimaan dan satu keputusan yang menang', { skip
   const accepts = await Promise.all(
     ['tech', 'tech2'].map((as) => call(`/services/${id}/assign`, { as, method: 'POST', body: {} }))
   );
-  assert.deepEqual(accepts.map((r) => r.status).sort(), [200, 409]);
-  const winner = accepts[0].status === 200 ? 'tech' : 'tech2';
+  assert.equal(accepts[0].status, 200);
+  assert.ok([403, 409].includes(accepts[1].status));
+  const winner = 'tech';
   const quote = await call(`/services/${id}/quotes`, {
     as: winner,
     method: 'POST',
@@ -193,16 +194,24 @@ test('servis berjalan sampai diserahkan, bergaransi, dan bisa diklaim', { skip }
   assert.equal((await move('delivered')).status, 200);
   const detail = (await call(`/services/${id}`, { as: 'customer' })).body;
   assert.equal(detail.warranty.daysSnapshot, 30);
-  const claim = await call(`/services/${id}/warranty-claims`, {
-    as: 'customer',
-    method: 'POST',
-    body: { description: 'Baterai kembali cepat habis' },
-  });
-  await call(`/warranty-claims/${claim.body._id}`, {
-    as: 'tech',
-    method: 'PATCH',
-    body: { decision: 'approved', reason: 'Masih dalam masa garansi' },
-  });
+  const file = () =>
+    call(`/services/${id}/warranty-claims`, {
+      as: 'customer',
+      method: 'POST',
+      body: { description: 'Baterai kembali cepat habis' },
+    });
+  const claims = await Promise.all([file(), file(), file()]);
+  assert.deepEqual(claims.map((r) => r.status).sort(), [201, 409, 409]);
+  const claim = claims.find((r) => r.status === 201);
+  const answer = (decision) =>
+    call(`/warranty-claims/${claim.body._id}`, {
+      as: 'tech',
+      method: 'PATCH',
+      body: { decision, reason: 'Masih dalam masa garansi' },
+    });
+  await answer('investigating');
+  assert.equal((await file()).status, 409);
+  await answer('approved');
   const latest = (await call('/notifications', { as: 'customer' })).body[0];
   assert.match(latest.text, /Klaim garansi disetujui/);
 });
@@ -214,11 +223,29 @@ test('anggota bisnis dapat membuka tiket perusahaannya, orang lain tidak', { ski
     body: ticket({ businessRequest: true }),
   });
   const id = made.body.request._id;
-  await call('/business/members', {
-    as: 'business',
-    method: 'POST',
-    body: { email: 'customer@techcare.test' },
-  });
+  const invite = (email) => call('/business/members', { as: 'business', method: 'POST', body: { email } });
+  const team = async () => (await call('/business/members', { as: 'business' })).body;
+  const reply = (inviteId, accept, as = 'customer') =>
+    call(`/business/invitations/${inviteId}`, { as, method: 'POST', body: { accept } });
+  const known = await invite('customer@techcare.test');
+  const unknown = await invite('belum-ada@example.test');
+  assert.deepEqual([known.status, unknown.status], [201, 201]);
+  assert.deepEqual(Object.keys(known.body), Object.keys(unknown.body));
+  assert.equal((await invite('customer@techcare.test')).status, 409);
+  // Sebelum diterima: nama pelanggan tidak terlihat dan tiket perusahaan tertutup baginya.
+  assert.equal((await team()).members.length, 1);
+  assert.equal(JSON.stringify(await team()).includes('accountId'), false);
+  assert.equal((await call(`/services/${id}`, { as: 'customer' })).status, 403);
+  assert.equal((await reply(known.body.id, true, 'seller')).status, 404);
+  assert.equal((await reply(unknown.body.id, true)).status, 404);
+  assert.equal((await reply(known.body.id, false)).status, 200);
+  assert.equal((await team()).members.length, 1);
+  await call(`/business/invites/${unknown.body.id}`, { as: 'business', method: 'DELETE' });
+  await invite('customer@techcare.test');
+  const [waiting] = (await call('/business/invitations', { as: 'customer' })).body;
+  assert.ok((await reply(waiting.id, true)).body.user.roles.includes('business'));
+  assert.equal((await team()).members.length, 2);
+  assert.deepEqual((await team()).invites, []);
   assert.equal((await call(`/services/${id}`, { as: 'customer' })).status, 200);
   assert.equal((await call(`/services/${id}`, { as: 'seller' })).status, 403);
   await call(`/business/members/${ids.customer}`, { as: 'business', method: 'DELETE' });
@@ -275,7 +302,7 @@ test('transfer bank: dikonfirmasi admin, retur direfund sebagian, saldo dicairka
     paymentMethod: 'bank_transfer',
   };
   assert.equal((await post('/checkout', 'customer', order)).status, 409, 'rekening belum diatur');
-  await patch('/admin/settings', 'admin', { bankAccountNumber: '1234567890', commissionRate: 0.1 });
+  await patch('/admin/settings', 'root', { bankAccountNumber: '1234567890', commissionRate: 0.1 });
   const { order: made, payment, shipment } = (await post('/checkout', 'customer', order)).body;
   assert.equal(payment.simulation, false);
   assert.equal((await post(`/orders/${made._id}/pay`, 'customer')).status, 409);
@@ -425,6 +452,47 @@ test('menyimpan sebagian pengaturan admin tidak menghapus yang lain', { skip }, 
   const { body } = await save({ commissionRate: 0 });
   assert.equal(body.returnWindowDays, 14);
   assert.equal(body.commissionRate, 0);
+});
+
+test('rekening toko hanya bisa diganti pemilik', { skip }, async () => {
+  const save = (as, body) => call('/admin/settings', { as, method: 'PATCH', body });
+  assert.equal((await save('root', { bankAccountNumber: '111' })).status, 200);
+  for (const key of ['bankName', 'bankAccountNumber', 'bankAccountHolder'])
+    assert.equal((await save('admin', { openHours: '09.00', [key]: '999' })).status, 403);
+  assert.equal((await save('admin', { openHours: '09.00' })).status, 200);
+  assert.equal((await call('/meta')).body.store.bankAccountNumber, '111');
+  await save('root', { bankAccountNumber: '' });
+});
+
+test('pendaftaran tidak membocorkan email dan dibatasi walau server bangun ulang', { skip }, async () => {
+  const register = (email, ip = '203.0.113.40') =>
+    call('/auth/register', {
+      method: 'POST',
+      body: { name: 'Uji Coba', email, password: 'sandi-uji-123' },
+      headers: { 'X-Forwarded-For': ip },
+    });
+  const known = await register('customer@techcare.test');
+  const fresh = await register('email-baru@example.test');
+  assert.deepEqual([known.status, known.body], [fresh.status, fresh.body]);
+  const login = (email, password) =>
+    call('/auth/login', { method: 'POST', body: { email, password }, headers: { 'X-Forwarded-For': '203.0.113.41' } });
+  assert.equal((await login('email-baru@example.test', 'sandi-uji-123')).status, 200);
+  assert.equal((await login('customer@techcare.test', 'demo1234')).status, 200);
+  assert.equal((await login('customer@techcare.test', 'sandi-uji-123')).status, 401);
+  for (let i = 0; i < 18; i++) assert.equal((await register('customer@techcare.test')).status, 201);
+  assert.equal((await register('customer@techcare.test')).status, 429);
+  assert.equal((await register('customer@techcare.test', '203.0.113.42')).status, 201);
+
+  // Dua penyimpanan baru meniru dua proses server: hitungannya tetap satu.
+  const { sharedStore } = await import('../src/security.js');
+  const [a, b] = [sharedStore('uji'), sharedStore('uji')];
+  for (const store of [a, b]) store.init({ windowMs: 300 });
+  const hits = await Promise.all([a, b, a, b].map((store) => store.increment('x')));
+  assert.deepEqual(hits.map((row) => row.totalHits).sort(), [1, 2, 3, 4]);
+  await a.decrement('x');
+  assert.equal((await b.increment('x')).totalHits, 4);
+  await new Promise((resolve) => setTimeout(resolve, 400));
+  assert.equal((await b.increment('x')).totalHits, 1);
 });
 
 test('logo toko diganti, disajikan, dan dihapus pemiliknya', { skip }, async () => {

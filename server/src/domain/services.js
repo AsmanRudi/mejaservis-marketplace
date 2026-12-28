@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import mongoose from 'mongoose';
 import { z } from 'zod';
 import * as db from '../models.js';
 const {
@@ -469,6 +470,8 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
       const target = z.string().regex(/^[a-f0-9]{24}$/i).optional().parse(req.body.technicianId || undefined) || req.user.id;
       if (!canAssignTechnician({ actorId: req.user.id, targetId: target, isAdmin }))
         return res.status(403).json({ error: 'Teknisi hanya dapat menerima tugas untuk dirinya.' });
+      if (!isAdmin && row.technicianId && String(row.technicianId) !== req.user.id)
+        return res.status(403).json({ error: 'Tiket sudah ditugaskan ke teknisi lain.' });
       const profile = await TechnicianProfile.findOne({
         userId: target,
         available: true,
@@ -768,14 +771,34 @@ export function registerServiceRoutes(app, { requireAuth, allow }) {
     const body = z.object({ description: z.string().min(10).max(1200) }).parse(req.body);
     if (new Date() > w.expiresAt)
       return res.status(409).json({ error: 'Masa garansi telah berakhir.' });
-    const claim = await WarrantyClaim.create({
-      requestId: req.params.id,
-      warrantyId: w.id,
-      customerId: w.customerId,
-      technicianId: w.technicianId,
-      ...body,
-      status: 'open',
+    let claim = null;
+    await mongoose.connection.transaction(async (session) => {
+      // Garansi ikut ditulis agar dua klaim bersamaan bertabrakan, lalu yang kedua diperiksa ulang.
+      await Warranty.updateOne({ _id: w.id }, { $set: { lastClaimAt: new Date() } }, { session });
+      const waiting = await WarrantyClaim.exists({
+        requestId: req.params.id,
+        status: { $in: ['open', 'investigating'] },
+      }).session(session);
+      claim = waiting
+        ? null
+        : (
+            await WarrantyClaim.create(
+              [
+                {
+                  requestId: req.params.id,
+                  warrantyId: w.id,
+                  customerId: w.customerId,
+                  technicianId: w.technicianId,
+                  ...body,
+                  status: 'open',
+                },
+              ],
+              { session }
+            )
+          )[0];
     });
+    if (!claim)
+      return res.status(409).json({ error: 'Klaim sebelumnya masih ditangani toko. Tunggu jawabannya dulu.' });
     await notify(w.technicianId, 'warranty.claim', 'Klaim garansi baru perlu ditinjau.');
     await audit(req.user.id, 'warranty.claim.created', 'WarrantyClaim', claim.id);
     res.status(201).json(claim);

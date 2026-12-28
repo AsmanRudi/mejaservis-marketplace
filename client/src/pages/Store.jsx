@@ -27,7 +27,7 @@ export function OwnerHome({ user, apiCall, services, orders, categories, onNavig
     [store.logoVersion, 'Pasang logo', 'store'],
     [store.contactPhone && store.contactAddress, 'Isi nomor WhatsApp dan alamat', 'store'],
     [store.openHours, 'Isi jam buka', 'store'],
-    [store.bankAccountNumber, 'Isi rekening untuk pembayaran transfer', 'store'],
+    [!owner || store.bankAccountNumber, 'Isi rekening untuk pembayaran transfer', 'store'],
     [categories.some((c) => c.updatedAt !== c.createdAt), 'Sesuaikan jenis servis dan harganya', 'categories'],
   ].filter(([done]) => !done);
   return (

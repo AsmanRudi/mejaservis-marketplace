@@ -121,6 +121,8 @@ export async function serviceRows(rows, customerFields = 'name email') {
     technician: technicians.get(String(row.technicianId)) || null,
   }));
 }
+// Tujuan transfer pelanggan, hanya boleh diganti pemilik toko.
+export const bankFields = ['bankName', 'bankAccountNumber', 'bankAccountHolder'];
 // Identitas toko yang boleh dilihat pengunjung. Diatur admin, berbeda untuk tiap toko.
 export const storeFields = [
   'storeName',
@@ -129,9 +131,7 @@ export const storeFields = [
   'contactAddress',
   'openHours',
   'storeIntro',
-  'bankName',
-  'bankAccountNumber',
-  'bankAccountHolder',
+  ...bankFields,
 ];
 // Kalimat pembuka halaman toko dan deskripsinya di Google selama pemilik belum menulis sendiri.
 const defaultIntro = 'Ceritakan kerusakannya, setujui biayanya, lalu pantau perbaikannya dari HP Anda.';

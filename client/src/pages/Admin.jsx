@@ -403,9 +403,14 @@ function StoreProfile(props) {
           hint: 'Tampil di bawah judul halaman depan dan di hasil pencarian Google. Dikosongkan, MejaServis memakai kalimat bawaan.',
           ...max,
         },
-        { name: 'bankName', label: 'Bank penerima pembayaran', ...max },
-        { name: 'bankAccountNumber', label: 'Nomor rekening', inputMode: 'numeric', ...max },
-        { name: 'bankAccountHolder', label: 'Nama pemilik rekening', ...max },
+        // Server juga menolak perubahan rekening dari selain pemilik.
+        ...(props.user.roles.includes('super_admin')
+          ? [
+              { name: 'bankName', label: 'Bank penerima pembayaran', ...max },
+              { name: 'bankAccountNumber', label: 'Nomor rekening', inputMode: 'numeric', ...max },
+              { name: 'bankAccountHolder', label: 'Nama pemilik rekening', ...max },
+            ]
+          : []),
       ]}
       extra={(edits, setEdits) => (
         <div className="field">

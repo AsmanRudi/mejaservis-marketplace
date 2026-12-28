@@ -42,6 +42,7 @@ import {
   isValidServiceImage,
   logActivity,
   serviceSteps,
+  bankFields,
   storeFields,
 } from './shared.js';
 import { decodePhoto } from '../storage.js';
@@ -391,6 +392,8 @@ export function registerAdminRoutes(app, { requireAuth, allow }) {
       })
       .strict()
       .parse(req.body);
+    if (bankFields.some((key) => key in b) && !req.user.roles.includes('super_admin'))
+      return res.status(403).json({ error: 'Hanya pemilik toko yang dapat mengganti rekening.' });
     if (b.logo !== undefined) b.logoVersion = b.logo && Date.now();
     const cfg = await Config.findOneAndUpdate(
       { key: 'platform' },

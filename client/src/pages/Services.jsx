@@ -255,6 +255,8 @@ const nextStep = {
   completed: ['delivered', 'Serahkan perangkat'],
 };
 
+const hasOpenClaim = (claims) => claims.some((c) => ['open', 'investigating'].includes(c.status));
+
 export async function claimWarranty(apiCall, notify, serviceId) {
   const values = await ask({
     title: 'Klaim garansi',
@@ -519,7 +521,7 @@ export function ServiceDetail({ id, apiCall, refresh, user, notify }) {
             Beri ulasan
           </button>
         )}
-        {answers && s.status === 'delivered' && data.warranty && (
+        {answers && s.status === 'delivered' && data.warranty && !hasOpenClaim(data.claims) && (
           <button className="btn" onClick={async () => (await claimWarranty(apiCall, notify, id)) && load()}>
             Klaim garansi
           </button>
@@ -901,7 +903,7 @@ export function WarrantyPage({ apiCall, notify }) {
                   {c.decisionReason && ` Jawaban toko: ${c.decisionReason}`}
                 </p>
               ))}
-              {active && (
+              {active && !hasOpenClaim(x.claims) && (
                 <button
                   className="btn"
                   onClick={async () => (await claimWarranty(apiCall, notify, x.request._id)) && source.reload()}

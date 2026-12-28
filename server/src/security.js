@@ -1,6 +1,7 @@
+import { createHash } from 'node:crypto';
 import rateLimit from 'express-rate-limit';
 import jwt from 'jsonwebtoken';
-import { Account } from './models.js';
+import { Account, RateLimit } from './models.js';
 
 const HOUR = 3600;
 const MINUTES_15 = 15 * 60 * 1000;
@@ -80,7 +81,42 @@ export const trustedOrigin = (origin, host, allowed) =>
 // Satu pelanggan internet memegang satu blok /64 IPv6, jadi alamatnya dihitung per blok.
 export const ipKey = ({ ip = '' }) =>
   ip.includes(':') && !ip.startsWith('::ffff:') ? ip.split('::')[0].split(':').slice(0, 4).join(':') : ip;
-// shortcut: hitungan disimpan di memori satu proses, pakai penyimpanan bersama bila satu toko memakai beberapa proses.
+// Hitungan di database, agar tidak kembali nol saat server bangun ulang atau berjalan lebih dari satu.
+export function sharedStore(name) {
+  let windowMs;
+  // Alamat dan email disimpan sebagai hash.
+  const idOf = (key) => createHash('sha256').update(`${name}:${key}`).digest('hex');
+  return {
+    prefix: name,
+    localKeys: false,
+    init: (options) => {
+      windowMs = options.windowMs;
+    },
+    async increment(key) {
+      const running = { $gt: ['$expiresAt', '$$NOW'] };
+      const row = await RateLimit.collection.findOneAndUpdate(
+        { _id: idOf(key) },
+        [
+          {
+            $set: {
+              hits: { $cond: [running, { $add: ['$hits', 1] }, 1] },
+              expiresAt: { $cond: [running, '$expiresAt', { $add: ['$$NOW', windowMs] }] },
+            },
+          },
+        ],
+        { upsert: true, returnDocument: 'after' }
+      );
+      return { totalHits: row.hits, resetTime: row.expiresAt };
+    },
+    async decrement(key) {
+      await RateLimit.updateOne({ _id: idOf(key), hits: { $gt: 0 } }, { $inc: { hits: -1 } });
+    },
+    async resetKey(key) {
+      await RateLimit.deleteOne({ _id: idOf(key) });
+    },
+  };
+}
+// shortcut: tanpa sharedStore hitungan ada di memori satu proses, cukup untuk menahan lonjakan permintaan.
 export const limiter = (options, error) =>
   rateLimit({
     keyGenerator: ipKey,
@@ -93,8 +129,12 @@ const emailOf = (req) => String(req.body?.email || '').trim().toLowerCase().slic
 const tooMany = 'Terlalu banyak percobaan yang salah. Coba lagi dalam 15 menit.';
 // Hanya percobaan yang gagal yang dihitung.
 export const failuresByIp = limiter(
-  { windowMs: MINUTES_15, limit: 10, skipSuccessfulRequests: true },
+  { windowMs: MINUTES_15, limit: 10, skipSuccessfulRequests: true, store: sharedStore('gagal-alamat') },
   tooMany
+);
+export const registerByIp = limiter(
+  { windowMs: HOUR * 1000, limit: 20, store: sharedStore('daftar') },
+  'Terlalu banyak pendaftaran. Coba lagi dalam satu jam.'
 );
 // Perangkat yang pernah berhasil masuk dihitung terpisah, agar orang lain tidak bisa mengunci pemilik toko.
 const knownDevice = (req) => readToken(req.headers.cookie, 'perangkat')?.device === emailOf(req);
@@ -103,11 +143,12 @@ export const failuresByAccount = limiter(
     windowMs: MINUTES_15,
     limit: (req) => (knownDevice(req) ? 10 : 20),
     skipSuccessfulRequests: true,
+    store: sharedStore('gagal-akun'),
     keyGenerator: (req) => `${knownDevice(req) ? 'perangkat' : 'akun'}:${emailOf(req)}`,
   },
   tooMany
 );
 export const resetByEmail = limiter(
-  { windowMs: HOUR * 1000, limit: 3, keyGenerator: emailOf },
+  { windowMs: HOUR * 1000, limit: 3, keyGenerator: emailOf, store: sharedStore('reset') },
   'Tautan sudah diminta 3 kali. Periksa email Anda atau coba lagi dalam satu jam.'
 );
