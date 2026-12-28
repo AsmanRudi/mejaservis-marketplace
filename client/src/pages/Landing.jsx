@@ -203,14 +203,25 @@ export function Landing({ prices, onSignup, onDemo }) {
           <p>
             Pelanggan memantau servis dari HP-nya. Toko memegang bukti biaya, kondisi, dan garansi.
           </p>
+          <div className="actions">
+            {onSignup ? (
+              <button className="hero-trial" onClick={() => onSignup({ plan: 'full', billing })}>
+                <Gift size={44} />
+                <span>
+                  <b>Coba gratis 1 hari</b>
+                  Semua fitur paket Lengkap, sejak toko Anda aktif
+                </span>
+                <ArrowRight size={22} />
+              </button>
+            ) : (
+              demo('btn-primary')
+            )}
+            <button className="btn btn-large l-ghost" onClick={() => goTo('simulasi')}>
+              Coba simulasi
+            </button>
+          </div>
         </div>
         <HeroScene />
-        <div className="actions">
-          <button className="btn btn-large btn-primary" onClick={() => goTo('simulasi')}>
-            Coba simulasi <ArrowRight size={20} />
-          </button>
-          {demo('l-ghost')}
-        </div>
       </section>
 
       <div className="wrap offers">
