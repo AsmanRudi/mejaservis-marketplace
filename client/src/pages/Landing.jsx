@@ -2,6 +2,7 @@ import { ArrowRight, Check, MessageCircle, Plus, X } from 'lucide-react';
 import { AppWindow, BarChart3, BatteryCharging, Building2, CalendarDays, CalendarX, Camera, CircleCheck, CircleDollarSign, CircleHelp, ClipboardList, ClipboardPlus, FileX, Globe, Headphones, Laptop, LayoutGrid, LockKeyhole, MessageSquare, Package, PhoneCall, Pointer, ReceiptText, Route, Scale, ShieldCheck, ShoppingBag, ShoppingCart, Smartphone, Store, Tablet, TriangleAlert, User, UserCog, Users, Wrench, Gift } from '../icons.jsx';
 import { useState } from 'react';
 import { billings, money, planNames, planPrice, providerPhone, waLink } from '../lib.js';
+import { CatTechnician } from '../CatTechnician.jsx';
 import { Simulation } from './Simulation.jsx';
 import '../landing.css';
 
@@ -117,6 +118,7 @@ function Heading({ icon: Icon, label, first, second, children }) {
 function HeroScene() {
   return (
     <div className="scene" aria-hidden="true">
+      <CatTechnician />
       <div className="laptop">
         <div className="laptop-screen">
           <div className="laptop-top">
