@@ -217,9 +217,9 @@ export function mountCat(canvas) {
   const { cat, head, ears, eyes, tail, arm, driver } = buildCat();
   cat.rotation.y = 0.16;
   scene.add(cat);
-  const camera = new PerspectiveCamera(24, 360 / 432, 0.1, 50);
+  const camera = new PerspectiveCamera(24.5, 360 / 432, 0.1, 50);
   camera.position.set(0, 2.1, 9.4);
-  camera.lookAt(-0.02, 1.86, 0);
+  camera.lookAt(-0.02, 1.76, 0);
 
   const look = { x: 0, y: 0 };
   function draw(ms) {
